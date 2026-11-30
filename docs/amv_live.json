@@ -1,10 +1,10 @@
 {
   "ok": true,
-  "value": 141398.4,
-  "change_pct": 11.31,
+  "value": 142822.5,
+  "change_pct": 1.01,
   "state": "多头区间",
-  "trade_date": "2026-11-27",
-  "updated_at": "2026-11-27",
+  "trade_date": "2026-11-30",
+  "updated_at": "2026-11-30",
   "source": "zgnb.top",
-  "fetched_at": "2026-11-28 20:43:56"
+  "fetched_at": "2026-11-30 09:31:30"
 }
