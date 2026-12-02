@@ -94,6 +94,9 @@ def _extend_panel(panel: pd.DataFrame, live_df, pivot: Optional[str]):
     实际只算到一个月前，用户看到的「至今」是假的。
     ⚠️ 口径校验：两段在重叠末日必须完全同价（ratio≈1）。若 ratio 偏离 >0.3%，
     说明期间发生了分红/拆分，在线段未按新因子复权 ⇒ 不补，宁可少算也不引入假跳空。
+    🔴 2026-11-30（Q2）补充：上述 ratio 校验**结构性恒等于 1**（复权常数 m 就在 tail_cut
+    校准），真正起作用的是后文的「整段逐日跳变」检查；正常现金分红已在
+    online_data._post_t0_div_offsets 里按不复权价补回，这里只兜底拆分/数据异常。
     返回 (panel2, note)；不补时原样返回 panel 与说明文字。
     """
     if live_df is None or not len(live_df):
@@ -121,10 +124,17 @@ def _extend_panel(panel: pd.DataFrame, live_df, pivot: Optional[str]):
         s_all = s_all[s_all.index <= end_d]
         if not len(s_all):
             continue
-        # 口径校验：重叠末日两边必须同价（取 panel 最后一个交易日，未必等于 pivot）
+        # 口径校验（保留）：重叠末日两边必须同价。
+        # ⚠️ 这道校验**结构性恒等于 1、对新事件零信息量**：online_data 的复权常数 m 就是
+        #    在「两条序列最后一个共同日」校准的（online_data.py: t0 = common[-1]），而那个
+        #    共同日正是本函数的 tail_cut ⇒ live[tail_cut] ≡ panel[tail_cut]。2026-11-30 实测
+        #    26/26 只 ratio 全 = 1.00000。它只能挡「接口整体错位」，挡不住新分红（见下）。
         base = float(panel[code].loc[tail_cut])
+        if not (base == base) or base <= 0:      # NaN / 非正：原来会被两道校验一起跳过
+            bad.append(f"{code}(长历史末日价无效 {base})")
+            continue
         ov = s_all[s_all.index >= tail_cut]
-        if len(ov) and base > 0:
+        if len(ov):
             ratio = float(ov.iloc[0]) / base
             if abs(ratio - 1.0) > 3e-3:
                 bad.append(f"{code}(r={ratio:.4f})")
@@ -132,22 +142,26 @@ def _extend_panel(panel: pd.DataFrame, live_df, pivot: Optional[str]):
         s = s_all[s_all.index > tail_cut]
         if not len(s):
             continue
-        # 🔴 T0 后除息/拆分防护：在线段首日相对长历史末日的跳变，若为负且幅度
-        #   超过该 ETF 合理日波动（用长历史近 60 日 |收益| 的 3 倍 + 3% 作阈值），
-        #   判为疑似除息/拆分未复权 ⇒ 该列不拼接，只告警，不引入假跌触发低吸。
+        # 🔴 2026-11-30 修复（Q2）：原代码只看拼接**首日**一跳，段内除息日完全静默。
+        #   本检查的定位是**公司行为探测器**（拆分/份额折算/反向拆分），不是分红探测器：
+        #   ETF 单日理论最大波动 = 涨跌停 20%，故阈值取 22% —— 正常涨跌（含 159259 实测
+        #   −6.2%、588170 实测 +19.81%）一律不触发；只有拆分（1拆2=−50%、1拆3=−66.7%）
+        #   这类公司行为才会越过。**现金分红（0.44%~11%）与本阈值重叠，无法在此区分**，
+        #   已在 online_data._post_t0_div_offsets 里用「不复权−前复权台阶」精确补回。
+        _LIM = 0.22
         try:
-            _h = panel[code].dropna().tail(61).astype(float)
-            _vol = float(_h.pct_change().abs().median() or 0.0)
-            _lim = min(0.20, max(0.03, 3.0 * _vol))
-            _jump = float(s.iloc[0]) / base - 1.0
-            if _jump <= -_lim:
-                warn.append(f"{code}(首日跳变 {_jump*100:+.1f}%)")
+            _comb = pd.concat([pd.Series([base], index=[tail_cut]), s]).sort_index()
+            _r = _comb.pct_change().dropna()
+            _hit = _r[(_r <= -_LIM) | (_r >= _LIM)]
+            if len(_hit):
+                _i = _hit.index[0]
+                warn.append(f"{code}({_i:%Y-%m-%d} 段内跳变 {_hit.loc[_i]*100:+.1f}%)")
                 continue
         except Exception:                      # noqa: BLE001
             pass
         frames[code] = s
     if warn:
-        notes.append("⚠ 以下标的 T0 后首日异常跳变，疑似除息/拆分未复权，未拼接："
+        notes.append("⚠ 以下标的在线段内出现 >22% 的异常跳变（拆分/折算未复权），未拼接："
                      + ", ".join(warn))
 
     if bad:
@@ -167,7 +181,8 @@ def _extend_panel(panel: pd.DataFrame, live_df, pivot: Optional[str]):
 
 def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3,
                         adj_csv: Optional[str] = None, pivot: Optional[str] = None,
-                        cost: float = 0.002, W: int = 20, MA: int = 20, sticky: float = 1.0,
+                        cost: float = 0.0002, W: int = 20, MA: int = 20, sticky: float = 1.0,
+                        slippage: float = 0.0,
                         enter_dev: float = 12.0, enter_lead: float = 15.0,
                         exit_dev: float = 9.0, exit_lead: float = 10.0,
                         min_def_days: int = 5, value_engine: bool = True,
@@ -376,9 +391,38 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                             exit_dev=exit_dev, exit_lead=exit_lead,
                             min_def_days=min_def_days, cost=cost, W=W, MA=MA,
                             value_engine=value_engine, asof=asof, base_navs=navs,
-                            base_trades=trades, d3_navs=d3["navs"], n_rows=n)
+                            base_trades=trades, d3_navs=d3["navs"], n_rows=n,
+                            hist_end=(str(hist_end.date()) if hasattr(hist_end, "date")
+                                      else hist_end))
         except Exception as e:                 # noqa: BLE001
             p3 = dict(error=f"{type(e).__name__}: {e}")
+
+    # ---------------- 滑点敏感性线（2026-12-02 审计 NEW-5）----------------
+    # **只用于披露，不参与主口径**。与主口径同一 panel、同一 end_i_ext、同一套参数，
+    # 唯一差别是「双边各多扣 slippage」。滑点不参与任何决策（换仓判据只看 ROC/乖离/
+    # 领先度/低吸阈值）⇒ 换仓日、标的、笔数与主口径完全一致，只有净值整体下移。
+    p3_slip = None
+    if slippage and isinstance(p3, dict) and p3.get("ok"):
+        try:
+            _ps = _p3_shadow(panel_ext, dates_ext, start_i, end_i_ext, pool, defensive,
+                             sticky=sticky, enter_dev=enter_dev, enter_lead=enter_lead,
+                             exit_dev=exit_dev, exit_lead=exit_lead,
+                             min_def_days=min_def_days, cost=cost, W=W, MA=MA,
+                             value_engine=value_engine, asof=asof, base_navs=navs,
+                             base_trades=trades, d3_navs=d3["navs"], n_rows=n,
+                             slip=slippage,
+                             hist_end=(str(hist_end.date()) if hasattr(hist_end, "date")
+                                       else hist_end))
+            p3_slip = dict(
+                ok=True,
+                extra_bp=slippage * 10000.0,                      # 额外滑点
+                side_bp=(cost / 2.0 + slippage) * 10000.0,        # 单边合计（含万1佣金）
+                final=_ps.get("final"), total=_ps.get("total"),
+                mdd=_ps.get("mdd"), calmar=_ps.get("calmar"),
+                trades_n=_ps.get("trades_n"),
+            )
+        except Exception as e:                 # noqa: BLE001
+            p3_slip = dict(ok=False, error=f"{type(e).__name__}: {e}")
 
     # 主口径（D3+P3+抄底）的「切换至今」——排名表优先用这一份，保证与 ② 节同口径
     since_live = None
@@ -494,14 +538,14 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
         asof=asof, data_end=data_end, hist_end=hist_end,
         ext_note=ext_note, extended=bool((hist_end is not None)
                                         and (panel.index.max() > hist_end)),
-        since=since, since_live=since_live, d3=d3, p3=p3, mine=mine,
+        since=since, since_live=since_live, d3=d3, p3=p3, slip=p3_slip, mine=mine,
         longwin=longwin,
         adj_csv=path,
         n=n, pool_size=len(pool), defensive=defensive, cost=cost,
         have_bench=have_bench, base=BASE_DATE,
         info=(f"前复权长历史（{data_end}）"
               + (f" → 在线补至 {asof}" if len(panel) > 0 and ext_note and "已用在线" in ext_note else "")
-              + f" · 基点 {BASE_DATE} · 每次换仓双边 {cost*100:.1f}%"),
+              + f" · 基点 {BASE_DATE} · 每次换仓双边 {cost*100:.2f}%（单边万1口径）"),
     )
 
 
@@ -530,8 +574,16 @@ def _d3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
                value_engine, asof, base_navs, base_trades) -> Dict:
     """跑一遍「亏损≥3% → 空仓 5 日」的影子回测，回答三个问题：
 
-    ① D3 现在要不要空仓？② 若切过来，今天持仓该是什么？③ 同窗口下 D3 比现方案好多少？
-    与节内主表同起点、同终点、同成本、同参数，唯一差别是 loss_cool/loss_days。
+    ① D3 现在要不要空仓？② 若切过去，今天持仓该是什么？③ 同窗口下 D3 比现方案好多少？
+
+    🔴 2026-12-01 修（审计 P0-2，属**注释错误**而非逻辑错误）：
+    本函数是「**纯 D3**」线 —— 只开 loss_cool/loss_days + cash_proxy，
+    **不开 P3、不开抄底（weak）、不开低吸（dip5）**。原 docstring 写「同参数，
+    唯一差别是 loss_cool/loss_days」与实现不符，会让读者把 ③ 的差异全部归因于 D3
+    （实际差异还含 P3 + 抄底 + 低吸）。
+    为什么不去「补全」那 14 个键：补全后本线就等于 `_p3_shadow` 里的 rd（D3+P3
+    不含抄底），两条线重复，反而丢掉「D3 单独值多少」这个唯一的对照。
+    要看「只差抄底一个变量」的对比，用 `_p3_shadow` 的 r（主口径，含抄底）vs rd。
     """
     r = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
                     sticky=sticky, enter_dev=enter_dev, enter_lead=enter_lead,
@@ -646,7 +698,7 @@ def _win_stats(r, navs) -> Dict:
 def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_dev,
                enter_lead, exit_dev, exit_lead, min_def_days, cost, W, MA,
                value_engine, asof, base_navs, base_trades, d3_navs,
-               n_rows: int = 3) -> Dict:
+               n_rows: int = 3, hist_end=None, slip: float = 0.0) -> Dict:
     """「D3 + P3 止盈」叠加组合的影子回测（2026-10-25 用户拍板的现行组合）。
 
     主口径 = 两条**互相独立**的规则叠加（目标持仓优先级 D3 > P3）：
@@ -659,7 +711,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     """
     kw = dict(sticky=sticky, enter_dev=enter_dev, enter_lead=enter_lead,
               exit_dev=exit_dev, exit_lead=exit_lead, min_def_days=min_def_days,
-              buy=cost / 2.0, sell=cost / 2.0, W=W, MA=MA,
+              buy=cost / 2.0 + slip, sell=cost / 2.0 + slip, W=W, MA=MA,
               value_engine=value_engine,
               # ★ 2026-11-01：空仓期持国债必须进 kw，否则「仅P3 / D3+P3」等参照线
               #   仍是现金口径，与主口径的净值曲线不可比。
@@ -1147,11 +1199,27 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     def _hname(h):
         return CASH_NAME if h == "CASH" else bl.NAMES.get(h, h)
 
+    mdd_hist = None
+    if hist_end is not None:
+        try:
+            _nh = navs[navs.index <= str(hist_end)]
+            if len(_nh) > 2:
+                mdd_hist = float((_nh / _nh.cummax() - 1.0).min()) * 100
+        except Exception:                      # noqa: BLE001
+            mdd_hist = None
+
     return dict(
         ok=True, q=P3_Q, days=P3_DAYS, n=P3_N,
         final=float(navs.iloc[-1]),
         total=st["total"] * 100, mdd=st["mdd"] * 100,
         sharpe=st["sharpe"], calmar=st["calmar"],
+        # 🔴 2026-12-01（审计 R1 澄清）：本表 MDD 按**连续净值**统计到最新交易日，
+        #   含「在线补数段」（CSV 截止日之后的部分）。审计用 CSV 复现时对不上，
+        #   是因为它看不到补数段：实测 2026-08-27→11-26 的真实续跌使 MDD 由
+        #   −17.92%（CSV 至 10-30）扩大到 −31.8%（至今），逐日对账 MAE 0.005pp
+        #   ⇒ 是真实行情而非拼接跳变。两个口径都要给读者，故额外算 mdd_hist。
+        mdd_hist=mdd_hist,
+        hist_end=(str(hist_end)[:10] if hist_end is not None else None),
         trades_n=len(r["trades"]), roc_n=len(rc), roc_days_total=cool_days,
         cash_pct=cool_days / n_days_all * 100,
         hold=hold, base_hold=base_hold, p3_hold=p3_hold,

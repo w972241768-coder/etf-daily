@@ -96,7 +96,11 @@ jobs:
       - name: 状态切换提醒（不换仓不打扰）
         # ⚠️ 必须排在「提交」之前：notify.py 用 `git show HEAD:docs/state.json`
         #    读上一版快照，此时 HEAD 还指向上一次提交。
-        # 任何推送失败都只打印、不退出 1 —— 提醒坏了不能让日报的提交也被跳过。
+        # 🔴 2026-12-01 修（审计 P0-6）：原先 `|| echo "::warning::"` 会把失败吞掉，
+        #    Actions 显示绿色但换仓提醒已丢失。现改为 continue-on-error + 末尾独立
+        #    告警步骤：既不让提醒故障阻断日报提交，又保证 CI 最终变红、能被看见。
+        id: notify
+        continue-on-error: true
         env:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
           SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
@@ -108,7 +112,7 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
         run: |
-          python notify.py --state docs/state.json || echo "::warning::提醒步骤失败，日报不受影响"
+          python notify.py --state docs/state.json
 
       - name: 提交并推送（Pages 自动更新）
         run: |
@@ -121,6 +125,14 @@ jobs:
             git commit -m "chore: 日报 $(TZ=Asia/Shanghai date +%F) $(TZ=Asia/Shanghai date +%H:%M) CST"
             git push
           fi
+      # 🔴 2026-12-01（审计 P0-6）：提醒失败的独立告警。放在提交之后 ⇒ 日报照常更新，
+      #   但整个 run 变红，Actions 列表里一眼能看到「提醒坏了」。
+      - name: 提醒失败告警
+        if: steps.notify.outcome == 'failure'
+        run: |
+          echo "::error::状态切换提醒失败（见「状态切换提醒」步骤日志）——换仓提醒可能已丢失，请人工核对 docs/state.json"
+          exit 1
+
       # 生成失败时本步报错终止，docs/index.html 保持上一版 → Pages 继续显示上一份可用报告
 
 

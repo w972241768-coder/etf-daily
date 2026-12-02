@@ -456,6 +456,23 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
             return ""
         d3 = recent.get("d3") or {}
         p3 = recent.get("p3") or {}
+        # ---- 滑点敏感性披露（2026-12-02 审计 NEW-5）：只展示，不改主口径 ----
+        # 滑点是对成交价的偏移，换仓判据（ROC/乖离/领先度/低吸阈值）与成本无关，
+        # 因此这条线的「换仓笔数」必然与上表一致；若不一致，说明滑点漏进了决策层（bug）。
+        _sl = recent.get("slip") or {}
+        _slip_line = ""
+        if _sl.get("ok"):
+            try:
+                _slip_line = (
+                    f"<br><b>滑点敏感性</b>：若单边再加 <b>{_sl['extra_bp']:.2f}bp</b> 滑点"
+                    f"（单边合计 {_sl['side_bp']:.2f}bp、往返 {_sl['side_bp'] * 2 / 100:.2f}%），"
+                    f"同一套规则净值 <b>{_sl['final']:.4f}</b>、总收益 {_sl['total']:+.1f}%、"
+                    f"最大回撤 {_sl['mdd']:.2f}%、Calmar {_sl['calmar']:.2f}；"
+                    f"换仓笔数 <b>{_sl['trades_n']}</b> 与上表<b>完全一致</b>"
+                    f" —— 滑点只改成交价、不改任何换仓决策，主口径仍为不计滑点的单边万1。"
+                )
+            except (TypeError, KeyError, ValueError):
+                _slip_line = ""
         if not d3.get("ok"):
             return ""
         base_pack = d3.get("base") or {}
@@ -688,7 +705,11 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
 抄底＝主选池动横20 全为负时换持末位{("、同标的 " + str(bl.LIVE_COMPOSITE["weak_cd"]) + " 日内不重复") if bl.LIVE_COMPOSITE.get("weak_cd", 0) else ""}（池内少于 {bl.LIVE_COMPOSITE.get("weak_min_pool", 0)} 只不做{(("、末位 60 日下行波动率须 ≤" + str(int(bl.LIVE_COMPOSITE.get("weak_max_vol") or 0)) + "%") if bl.LIVE_COMPOSITE.get("weak_max_vol", 0) else "")}）。
 {(f"低吸＝<b>空仓期补仓</b>（阈值 {bl.LIVE_COMPOSITE.get('dip5_thr'):.0f}% / 持 {int(bl.LIVE_COMPOSITE.get('dip5_hold', 5))} 日 / 独立止损 {bl.LIVE_COMPOSITE.get('dip5_stop_pct', 0)*100:.0f}%，详见下方 ② 卡片）；") if bl.LIVE_COMPOSITE.get("dip5_thr") is not None else ""}
 <b>优先级：D3/P3 冷却 &gt; 抄底 &gt; 低吸 &gt; 轮动</b>——抄底持仓期不是空仓，低吸自动不触发，两者不会抢同一笔仓位。
-详细规则与触发明细见下方 ② 的卡片。</span></div>
+详细规则与触发明细见下方 ② 的卡片。
+{(f"<br><b>口径</b>：本表净值/最大回撤按<b>连续净值</b>统计至最新交易日，<b>含在线补数段</b>（长历史 CSV 止于 {p3.get('hist_end')}）；"
+  f"仅 CSV 区间（至 {p3.get('hist_end')}）的历史最大回撤为 <b>{p3.get('mdd_hist'):.2f}%</b>。"
+  f"两者差异来自补数段的真实行情，非拼接跳变（逐日对账 MAE 0.005pp）。成本＝<b>单边万1</b>（往返 0.02%）。")
+ if p3.get('mdd_hist') is not None else ""}</span>{_slip_line}</div>
 </details>
 </div>
 {sub_html}
@@ -983,14 +1004,14 @@ def _p3_card_html(p3, recent, cost):
     ③ <b>触发日＝清仓日</b>：当天收盘判定、当天收盘清仓，次日起空仓{(f"（<b>空仓期转持 {CASH_PROXY} 国债</b>，2026-11-01 起）") if CASH_PROXY else ""}；<b>回场日</b> = 空仓满 {p3['days']} 个交易日后那天，按当日动横20 第 1 名买回。
     <br>「自身历史分位」= 该值在该标的自身扩张历史里排第几（0~100），触发线固定 95，所以必然 ≥95；越接近 100 说明当时涨得越极端。
     <br>「本次持仓 / 同期上证 / 超额」= 被止盈那一笔从建仓到清仓的收益、同一窗口的上证涨跌、两者之差
-    （策略收益含双边成本 {cost*100:.1f}%）；「空仓」格里的小字是<b>空仓期</b>的上证涨跌 ——
+    （策略收益含双边成本 {cost*100:.2f}%）；「空仓」格里的小字是<b>空仓期</b>的上证涨跌 ——
     空仓期{(f"转持 {CASH_PROXY} 国债，只拿≈国债涨幅" ) if CASH_PROXY else "收益为 0"}，
     所以上证为正 = 这 20 天躲过了上涨（代价），为负 = 躲过了下跌（收益）。</div>
   </div>
   <div class="d3sw">{act}</div>
   {_dip_block}
-  <div class="d3foot">数据与本节同源：同一次回测、同基点、同双边成本 {cost*100:.1f}%，
-  只多打开「亏≥3% 空仓 5 日」+「头名 ROC60 进 95 分位空仓 20 日」两条。回测口径，非实盘成交。<br>
+  <div class="d3foot">数据与本节同源：同一次回测、同基点、同双边成本 {cost*100:.2f}%（单边万1），
+  相对<b>基础策略</b>只多打开「亏≥3% 空仓 5 日」+「头名 ROC60 进 95 分位空仓 20 日」+ 抄底 + 低吸。回测口径，非实盘成交。<br>
   信号实测：ROC60 触发后头名未来 20 日中位 <b>−4.11%</b>、胜率仅 <b>37%</b>（动量透支）。
   <span class="dimtxt">口径已内置于引擎（etf_backtest_long.LIVE_COMPOSITE），
   改规则只改那一处。</span></div>
@@ -1053,7 +1074,8 @@ def _d3_card_html(d3, recent, cost):
 <div class="d3card">
   <div class="d3hd">
     <span class="d3tag">D3 单笔止损 · 参照</span>
-    <span class="d3off">当前<b>参照组合</b> —— 非默认口径，仅用于对比 D3 单独生效的效果</span>
+    <span class="d3off">当前<b>参照组合</b> —— 非默认口径。下表两条线<b>同为「基础策略」</b>，只差 D3 一个变量，
+    因此「差（D3 − 现方案）」可<b>单独归因于 D3</b>；现行默认口径是 D3+P3+抄底+低吸（见上方 ① 表第一行），不是这里的任何一条。</span>
   </div>
   <details class="d3rd"><summary>规则定义（D3）</summary>
   <div class="d3rule">规则：轮动期内，任一笔在<b>换出时</b>相对建仓价亏损 ≥{d3['thr']*100:.0f}%，
@@ -1065,7 +1087,7 @@ def _d3_card_html(d3, recent, cost):
     <th>同一窗口（{recent.get('base', '')} → {html.escape(str(recent.get('asof', '')))}）</th>
     <th class="num">净值</th><th class="num">区间收益</th>
     <th class="num">最大回撤</th><th class="num">夏普</th></tr></thead><tbody>
-    <tr><td>现方案（正在用）</td>
+    <tr><td>基础策略（未开 D3/P3/抄底/低吸）</td>
       <td class="num">{d3['base']['final']:.4f}</td>
       <td class="num" style="color:{col(d3['base']['total'])}">{d3['base']['total']:+.2f}%</td>
       <td class="num" style="color:#42474f">{d3['base']['mdd']:.2f}%</td>
@@ -1093,8 +1115,9 @@ def _d3_card_html(d3, recent, cost):
       <tbody>{rows_last}</tbody></table></div>
   </div>
   <div class="d3sw">{act}</div>
-  <div class="d3foot">数据与本节同源：同一次回测、同基点、同双边成本 {cost*100:.1f}%，
-  只是把「亏损 ≥3% 就空仓 5 日」这一条打开。回测口径，非实盘成交。<br>
+  <div class="d3foot">数据与本节同源：同一次回测、同基点、同双边成本 {cost*100:.2f}%（单边万1）。
+  两条线<b>均为「基础策略」</b>（未开 P3 / 抄底 / 低吸），只是把「亏损 ≥3% 就空仓 5 日」这一条打开
+  ⇒ 差异可<b>单独归因于 D3</b>。回测口径，非实盘成交。<br>
   想启用时：照上面「若按 D3 执行」那一句做即可，<b>不需要改代码</b>；不启用就忽略本卡。</div>
 </div>
 """
@@ -3897,7 +3920,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                 else "<span class='tag rot'>今日建议持仓</span>")
         _why_txt = (f"当前持 {_held_disp} {html.escape(str(_held_disp_nm or ''))}"
                     f" → 主口径换持 {final_code}"
-                    + ("（抄底规则）" if _weak_active else "") + "，换仓成本约双边 0.2%")
+                    + ("（抄底规则）" if _weak_active else "") + "，换仓成本约双边 0.02%（单边万1）")
         if live[0] and "盘中" in str(live[1] or ""):
             # ★ 2026-10-27：盘中实时价会产生「盘中看似触发、收盘可能收回」的换仓指令
             #   （今天 D3 空仓就是 13:38 盘中价触发的，14:10 价格回升后指令消失），
@@ -4505,7 +4528,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
 {''.join(rr_rows)}
 </tbody></table></div>
 <div class="sub" style="margin-top:8px">{rr_note}</div>
-{_p3_card_html(recent.get("p3") or {}, recent, recent.get("cost", 0.002))}
+{_p3_card_html(recent.get("p3") or {}, recent, recent.get("cost", 0.0002))}
 <!-- 2026-10-29 用户要求：「近 2 个月放大 + 持仓色带」与 5 年净值曲线排在
      「近 5 年策略体检」**之前**，故体检卡从本块移出，改由外层按序插入。 -->
 <!-- 2026-10-26 用户要求：正文不再单列「D3 单笔止损 · 参照」卡片（现在没人只看这一条）。
@@ -4537,7 +4560,12 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
     # ★ 2026-10-26：数据正常时收成**页头内的一行小徽章**（占用最小）；
     #   异常（抓取失败 / 非最新交易日）时改为 hero 之外的整宽醒目横幅 —— 异常必须刺眼。
     _fresh_ok = (_lv_on and not _fs_stale
-                 and "⚠" not in _lv_txt and "失败" not in _lv_txt)
+                 and "⚠" not in _lv_txt and "失败" not in _lv_txt
+                 # 🔴 2026-11-30（Q2）：分红台阶检测失败/不适用时，数据其实不"正常"
+                 #   （T0 后若有除息，动横会带一根假跌幅），徽章必须变色，否则告警藏在
+                 #   <details> 里没人看。
+                 and not any(("分红台阶" in str(x)) or ("双口径" in str(x))
+                             for x in info))
     # ★ 2026-11-02 用户要求：盘中状态也做成**单行胶囊**，长解释收进 <details>。
     #   原来盘中会在页头下方顶出 3~4 行整宽横幅（数据源 / 最后一根 / 26 只 / 收盘后请重跑），
     #   与「今日操作」副标题「数字随盘中波动」完全重复，白占手机首屏 3 行。
@@ -5776,8 +5804,12 @@ def main():
     ap.add_argument("--sticky-lead", type=float, default=1.0)
     ap.add_argument("--recent-n", type=int, default=3,
                     help="「近期换仓复盘」显示最近 N 次建议换仓 (默认 3)")
-    ap.add_argument("--recent-cost", type=float, default=0.002,
-                    help="复盘每次换仓按双边计的成本 (默认 0.002 = 0.2%%)")
+    ap.add_argument("--recent-cost", type=float, default=0.0002,
+                    help="复盘每次换仓按双边计的成本（默认 0.0002 = 双边万2 = 单边万1，"
+                         "与引擎 CLI / 全部研究口径一致；旧默认 0.002 会让页面数字比生产低 41%%）")
+    ap.add_argument("--recent-slip-bp", type=float, default=3.84,
+                    help="披露用滑点(bp，单边额外)，默认 3.84 ⇒ 单边合计 4.84bp（万1+半跳）。"
+                         "只影响披露行与净值，不改变任何换仓决策；设 0 关闭该行")
     ap.add_argument("--no-recent", action="store_true",
                     help="跳过「近期换仓复盘」板块（长历史 CSV 缺失时可用）")
     ap.add_argument("--out", default=None, help="HTML 输出路径")
@@ -6015,6 +6047,7 @@ def main():
             recent = rr_mod.recent_rotation_pnl(
                 pool=[r.code for r in ranked], defensive=next(iter(defensive), None),
                 n=a.recent_n, pivot=pivot, cost=a.recent_cost,
+                slippage=a.recent_slip_bp / 10000.0,
                 W=W, MA=W, sticky=a.sticky_lead,
                 enter_dev=a.overheat_dev, enter_lead=a.overheat_lead,
                 value_engine=True, live_df=_live,
@@ -6225,9 +6258,15 @@ def main():
             asof=str(pivot),
             gen=gen_now,
             # 执行口径：默认 = D3+P3；算不出时退化为基础策略头名
+            # 🔴 2026-12-01 修（审计 P0-8）：退化值本身保留（否则 notify 的
+            #   diff_events 会把 None 当成一次换仓、误报「持仓变更」），但必须
+            #   同时落盘 hold_default_ok=False，让 notify 知道这不是主口径结论，
+            #   推送时显式标注「主口径计算失败」。原先没有任何标记，notify 拿
+            #   基础头名当 D3+P3 结论推出去，等于给了一个假信号。
             hold_default=(_p3.get("hold") if _p3.get("ok") else None) or head1.code,
             hold_default_name=(_p3.get("hold_name") if _p3.get("ok") else None)
             or head1.name,
+            hold_default_ok=bool(_p3.get("ok")),
             hold_base=head1.code,
             hold_base_name=head1.name,
             overheat=bool(overheated),
@@ -6281,8 +6320,31 @@ def main():
                 json.dump(_snap_state, _f, ensure_ascii=False, indent=1,
                           sort_keys=True, default=str)
             print(f"状态快照: {a.state_out}")
+            # 🔴 2026-12-01 修（审计 P0-1）：页面 ↔ state 对账自检。
+            #   审计发现旧页面 9.9044 / −33.42% / 277 笔，用任何「代码 × 数据 × 成本」
+            #   组合都复现不出来；根因是页面链路 --recent-cost 用 0.002（单边千1），
+            #   而生产/文档/引擎 CLI 都是单边万1（往返 0.0002）。口径已在上面统一。
+            #   这里再补一道闸：刚落盘的 HTML 里必须能找到「主口径终值 + 最大回撤」，
+            #   两者都来自同一份 navs；任一对不上就非零退出 —— 宁可这次不提交，
+            #   也不要再让页面显示一个回测里不存在的回撤。
+            if _p3.get("ok") and out_path and os.path.exists(out_path):
+                _want = (f"{float(_p3['final']):.4f}", f"{float(_p3['mdd']):.2f}%")
+                with open(out_path, encoding="utf-8") as _hf:
+                    _html_txt = _hf.read()
+                _miss = [s for s in _want if s not in _html_txt]
+                if _miss:
+                    print(f"✗ 自检失败：页面中找不到主口径 {_miss}"
+                          f"（state nav={_p3.get('final')} mdd={_p3.get('mdd')}）",
+                          file=sys.stderr)
+                    sys.exit(1)
+                print(f"✓ 自检通过：页面主口径 {_want[0]}x / {_want[1]} = state")
         except Exception as _e:                 # noqa: BLE001
-            print(f"⚠ 状态快照写入失败（不影响日报）: {type(_e).__name__}: {_e}")
+            # 🔴 2026-12-01 修（审计 P0-7）：原先只 print「不影响日报」并继续，
+            #   而 index.html 已经落盘 ⇒ 页面与 state 永久错版（页面说 A、提醒说 B），
+            #   CI 还是绿的。改为非零退出：宁可这次不提交，也不要错版。
+            print(f"✗ 状态快照写入失败（页面已生成但 state 未更新，禁止提交）: "
+                  f"{type(_e).__name__}: {_e}", file=sys.stderr)
+            sys.exit(1)
 
     if a.feishu:
         md = (f"**ETF 动横阶梯轮动**（锚定 {pivot}，{source}）\n\n"

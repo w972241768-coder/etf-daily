@@ -104,7 +104,12 @@ CASH_DIV = {
 
 
 def to_ratio(rows, divs):
-    """rows=[(code,date,o,h,l,c)]（减法前复权）→ 现金分红标的改等比，四价同乘。"""
+    """rows=[(code,date,o,h,l,c)]（减法前复权）→ 现金分红标的改等比，四价同乘。
+
+    ⚠️ 因子用一阶近似 1−D/P（非精确 1/(1+D/P)）。2026-11-30 实测：换成精确因子重建整份
+    CSV 重跑，终值 16.8393x→16.8387x（−0.0036%），对头条无影响，故保持一致不动，
+    以免生产 CSV 与 4 份历史 CSV 口径分裂。详见 out/二审五问复核_20261130.md §3。
+    """
     import pandas as pd
     df = pd.DataFrame(rows, columns=["code", "date", "o", "h", "l", "c"])
     df["_d"] = pd.to_datetime(df["date"], format="%Y%m%d")
@@ -122,6 +127,12 @@ def to_ratio(rows, divs):
         mask = df["_d"] == dt
         if mask.any():
             fac[df["_d"] < dt] *= 1.0 - D / float(raw[mask].iloc[0])
+        elif dt < df["_d"].iloc[0]:
+            pass                       # 除息日早于数据起点，无需缩放（正常情况）
+        else:
+            # 🔴 2026-11-30（Q2）：原来这里静默跳过 —— 除息日不是交易日（或数据缺该日）
+            #   就会漏掉一整笔分红的缩放，且不报错。改为告警并在末尾汇总。
+            _MISS_DIV.append((df["code"].iloc[0], d, D))
     mult = (raw * fac / close).clip(lower=1e-6)
     out = []
     for i, r in df.iterrows():
@@ -129,6 +140,10 @@ def to_ratio(rows, divs):
         out.append((r["code"], r["date"], round(r["o"] * m, 6),
                     round(r["h"] * m, 6), round(r["l"] * m, 6), round(r["c"] * m, 6)))
     return out
+
+
+# 除息日未落在交易日索引里的「漏缩放」记录，main() 结束时统一打印
+_MISS_DIV = []
 
 # 分段: 每段 2 年, 段间重叠约 1 年 (腾讯单次上限 ~730 根)
 # ★ 2026-10-26：起点改为可由环境变量 ADJ_BEG 覆盖（默认 2018-12-01，行为不变），
@@ -150,16 +165,21 @@ def _mk_segments(beg: str, end_year: int = 2026):
 SEGMENTS = _mk_segments(_ADJ_BEG)
 
 
-def _seg_rows(mkt: str, code: str, beg: str, end: str, tries: int = 4):
-    """拉一段前复权日线, 返回 {date: (open,close,high,low)}。"""
+def _seg_rows(mkt: str, code: str, beg: str, end: str, tries: int = 4, qfq: bool = True):
+    """拉一段日线, 返回 {date: (open,close,high,low)}。
+
+    qfq=False 时取**不复权**（node["day"]），仅用于分红台阶核验（见 verify_div）。
+    """
     last = None
-    param = f"{mkt}{code},day,{beg},{end},760,qfq"
+    # ⚠️ 不复权时末尾必须留逗号（qfq 槽位）：`...,760` 会被腾讯判为 bad params，
+    #    `...,760,` 才返回不复权的 node["day"]。2026-11-30 实测。
+    param = f"{mkt}{code},day,{beg},{end},760" + (",qfq" if qfq else ",")
     for k in range(tries):
         try:
             r = requests.get(URL, params={"param": param}, headers=HEAD, timeout=25)
             j = r.json()
             node = j["data"][f"{mkt}{code}"]
-            rows = node.get("qfqday") or node.get("day")
+            rows = (node.get("qfqday") or node.get("day")) if qfq else node.get("day")
             if not rows:
                 last = "empty klines"
                 time.sleep(1.0 * (k + 1))
@@ -173,6 +193,78 @@ def _seg_rows(mkt: str, code: str, beg: str, end: str, tries: int = 4):
             last = repr(e)
             time.sleep(1.0 * (k + 1))
     return None if last != "empty klines" else {}
+
+
+def fetch_raw(code: str, mkt: str):
+    """合并全部分段的**不复权**日线 -> {date: (o,c,h,l)}。仅用于分红台阶核验。"""
+    merged, errs = {}, []
+    for beg, end in SEGMENTS:
+        seg = _seg_rows(mkt, code, beg, end, qfq=False)
+        if seg is None:
+            errs.append(f"{beg}~{end}:取数失败")
+            continue
+        # 统一成 YYYYMMDD（与 fetch() 的 rows 对齐），避免「重叠 0 根」的静默失配
+        merged.update({k.replace("-", ""): v for k, v in seg.items()})
+        time.sleep(0.25)
+    return merged, errs
+
+
+def verify_div(code: str, mkt: str, rows_q, table):
+    """用「不复权 − 前复权」台阶**精确核验**手工分红表（div_util.steps_from_raw_qfq）。
+
+    返回 (steps, cmp, hard_ok)。hard_ok=False 表示检测到了表里没有的除息 ⇒ 必须补表。
+    table 只与「落在数据区间内」的条目比对，否则会误报一堆历史 MISS。
+
+    ⚠️ 2026-11-30 data-critic 指出的两处，已修：
+      ① 除息日恰在最后一根 K（当日跑脚本）时台阶落在末根，会被判 NEW 而 ABORT。
+         金额其实是精确的（当日 qfq≡raw，无"未来分红"），故**剔除末根台阶**，次日定格后自然出现。
+      ② 只取 760 根 × 4 段太贵（3 只 = 12 请求，501 限流下最坏 +120s）。
+         新分红只可能出现在尾部，改为**只取最近 3 年**一段，请求数 3 只 × 1 = 3。
+    """
+    import pandas as pd
+    from div_util import steps_from_raw_qfq, compare_with_table, plausible
+    raw, errs = _fetch_raw_recent(mkt, code)
+    if not raw:
+        print(f"[WARN] {code} 不复权取数失败（{errs}），无法核验分红表", flush=True)
+        return None, None, True          # 核验不可用不等于失败，放行但明确告警
+    q = {r[1]: float(r[5]) for r in rows_q}
+    ks = sorted(set(raw) & set(q))
+    if len(ks) < 30:
+        print(f"[WARN] {code} 不复权/前复权重叠仅 {len(ks)} 根，无法核验", flush=True)
+        return None, None, True
+    steps = steps_from_raw_qfq(
+        [pd.Timestamp(f"{k[:4]}-{k[4:6]}-{k[6:]}") for k in ks],
+        [raw[k][1] for k in ks], [q[k] for k in ks])
+    # 剔除末根未定格的台阶（与 online_data._div_steps_probe 同口径）
+    if steps and steps[-1][0] == pd.Timestamp(f"{ks[-1][:4]}-{ks[-1][4:6]}-{ks[-1][6:]}"):
+        _last_step = steps[-1]
+        steps = steps[:-1]
+        print(f"[DIV] {code} 末根 K（{ks[-1]}）上有台阶 {_last_step[1]:g}，"
+              f"疑当日未定格，本次不计入核验（次日再跑会正常纳入）", flush=True)
+    if not plausible(steps, bars=len(ks), diff=[raw[k][1] - q[k] for k in ks]):
+        print(f"[WARN] {code} 检出 {len(steps)} 个台阶 / {len(ks)} 根（上限 "
+              f"{max(3, int(len(ks)/244*5)+1)}），该标的腾讯双口径不满足加法假设"
+              f"（疑含份额折算的等比调整），**弃用台阶核验**，分红表仍按人工维护", flush=True)
+        return None, None, True
+    start = pd.Timestamp(f"{ks[0][:4]}-{ks[0][4:6]}-{ks[0][6:]}")
+    end = pd.Timestamp(f"{ks[-1][:4]}-{ks[-1][4:6]}-{ks[-1][6:]}")
+    sub = [(d, D) for d, D in table if start <= pd.Timestamp(d) <= end]
+    cmp = compare_with_table(steps, sub)
+    return steps, cmp, (len(cmp["new"]) == 0)
+
+
+def _fetch_raw_recent(mkt: str, code: str, years: int = 3):
+    """只取最近 N 年的**不复权**日线（一段请求）→ ({YYYYMMDD: (o,c,h,l)}, errs)。
+
+    新分红只可能出现在尾部；历史漏项由一次性离线核验（`--full`）兜底。
+    """
+    import datetime as _dt
+    end = _dt.date.today()
+    beg = end - _dt.timedelta(days=365 * years + 60)
+    seg = _seg_rows(mkt, code, beg.isoformat(), end.isoformat(), qfq=False)
+    if seg is None:
+        return {}, ["最近 3 年不复权取数失败"]
+    return {k.replace("-", ""): v for k, v in seg.items()}, []
 
 
 def fetch(code: str, mkt: str):
@@ -196,7 +288,15 @@ def fetch(code: str, mkt: str):
 
 
 def main():
+    import pandas as pd
+    from div_util import fmt_snippet
     allrows, report = [], []
+    div_new, div_miss = {}, {}
+    _MISS_DIV.clear()                    # 防止同进程多次调用时重复打印（data-critic m2）
+    # 🔴 2026-11-30（Q2）：默认 **自动并入 + 落 .patch + 醒目 WARN + exit 0**。
+    #   原设计是「表外新分红 ⇒ exit(4)」，data-critic 指出过刚：除息日当天跑脚本会让
+    #   整条写盘停摆（虽然金额其实精确）。真正的硬拒绝留给 ADJ_DIV_STRICT=1。
+    strict = os.environ.get("ADJ_DIV_STRICT", "") in ("1", "true", "yes")
     for code, (name, mkt) in UNIVERSE.items():
         rows, errs = fetch(code, mkt)
         if not rows:
@@ -204,8 +304,23 @@ def main():
             print(f"[FAIL] {code} {name}: {errs}", flush=True)
             continue
         # 🔴 2026-11-27：现金分红标的落盘前从减法前复权改等比（与生产 CSV 口径一致）
+        # 🔴 2026-11-30（Q2）：落盘前先用「不复权 − 前复权」台阶核验分红表。
         if code in CASH_DIV:
-            rows = to_ratio(rows, CASH_DIV[code])
+            steps, cmp, _ok = verify_div(code, mkt, rows, CASH_DIV[code])
+            divs = list(CASH_DIV[code])
+            if steps is not None and cmp is not None:
+                print(f"[DIV] {code} 台阶 {len(steps)} 个：表内一致 {len(cmp['ok'])}、"
+                      f"表外新增 {len(cmp['new'])}、表内未复现 {len(cmp['miss'])}",
+                      flush=True)
+                if cmp["new"]:
+                    divs += [(f"{d:%Y-%m-%d}", D) for d, D in cmp["new"]]
+                    div_new[code] = cmp["new"]
+                    print(f"[DIV] ⚠ {code} 检测到 {len(cmp['new'])} 笔表外除息，"
+                          f"**本次已并入调整**：" + "、".join(
+                              f"{d:%Y-%m-%d} {D:g}" for d, D in cmp["new"]), flush=True)
+                if cmp["miss"]:
+                    div_miss[code] = cmp["miss"]
+            rows = to_ratio(rows, divs)
         allrows.extend(rows)
         report.append((code, name, "OK", len(rows), rows[0][1], rows[-1][1],
                        rows[-1][5]))
@@ -213,6 +328,55 @@ def main():
               f"{rows[0][1]}~{rows[-1][1]}  last={rows[-1][5]}", flush=True)
 
     allrows.sort(key=lambda x: (x[0], x[1]))
+
+    # ---- 先打完所有 WARN，再决定是否 ABORT（原来 ABORT 在前，WARN 全被吞）----
+    if div_miss:
+        print("\n[WARN] 分红表里有、但台阶检测没复现的条目（多为该笔未实际除息，或写法有误）：",
+              flush=True)
+        for c, evs in div_miss.items():
+            print(f"  {c}: " + "、".join(f"{d:%Y-%m-%d} {D:g}" for d, D in evs), flush=True)
+    if _MISS_DIV:
+        print("\n[WARN] 以下除息日不在交易日索引里，to_ratio 未做缩放（需人工确认）：", flush=True)
+        for c, d, D in _MISS_DIV:
+            print(f"  {c}: {d} {D:g}", flush=True)
+
+    # 兜底新鲜度告警（台阶检测不可用时唯一提示；不 ABORT，避免误伤无分红年份）
+    # 阈值从 150 天收紧到 100 天：511010 是季度分红（~90 天），150 天会漏掉一整季。
+    try:
+        _last_day = pd.Timestamp(max(r[1] for r in allrows))
+        _gaps = {c: (_last_day - max(pd.Timestamp(d) for d, _ in v)).days
+                 for c, v in CASH_DIV.items() if v}
+        for _c, _g in _gaps.items():
+            if _g > 100:
+                print(f"[WARN] {_c} 分红表最新一条距数据末日已 {_g} 天"
+                      f"（>100）；若期间有分红而台阶检测又失败，历史会被漏缩放", flush=True)
+    except Exception:                          # noqa: BLE001
+        pass
+
+    # ---- 表外新分红：默认放行（已并入），严格模式才 ABORT ----
+    if div_new:
+        _patch = OUT + ".div_patch.txt"
+        try:
+            with open(_patch, "w", encoding="utf-8") as fh:
+                fh.write("# 本次检测到的表外除息，请补进 fetch_adj_long.py::CASH_DIV "
+                         "与 rebuild_ratio_csv.py::DIV，然后按 SOP 重建 4 份 CSV\n")
+                for c, evs in div_new.items():
+                    merged = list(CASH_DIV[c]) + [(f"{d:%Y-%m-%d}", D) for d, D in evs]
+                    fh.write(fmt_snippet(c, merged) + "\n")
+        except Exception as _e:                      # noqa: BLE001
+            print(f"[WARN] 写补丁文件失败（忽略）：{_e}", flush=True)
+        print(f"\n{'[ABORT]' if strict else '[WARN]'} 检测到分红表里没有的除息事件"
+              f"（本次已{'未' if strict else '已'}并入）：", flush=True)
+        for c, evs in div_new.items():
+            print(f"  {c}: " + "、".join(f"{d:%Y-%m-%d} 每份 {D:g}" for d, D in evs), flush=True)
+        print(f"  可直接粘贴的片段已写入 {_patch}", flush=True)
+        print("  🔴 必须同步源码常量，否则下次运行会重复并入 → 二次摊薄：", flush=True)
+        for c, evs in div_new.items():
+            merged = list(CASH_DIV[c]) + [(f"{d:%Y-%m-%d}", D) for d, D in evs]
+            print(fmt_snippet(c, merged), flush=True)
+        if strict:
+            print("  （ADJ_DIV_STRICT=1 ⇒ 拒绝覆盖生产 CSV）", flush=True)
+            sys.exit(4)
 
     # 🔴 2026-11-27：写前硬校验 + 原子替换。旧逻辑是「先覆盖生产 CSV，再判断失败」，
     # 任何一个 codes 取数失败都会把生产文件写坏，且 backtest 缺列时静默退 0 收益。

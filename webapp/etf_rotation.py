@@ -3828,8 +3828,9 @@ def main():
     ap.add_argument("--sticky-lead", type=float, default=1.0)
     ap.add_argument("--recent-n", type=int, default=3,
                     help="「近期换仓复盘」显示最近 N 次建议换仓 (默认 3)")
-    ap.add_argument("--recent-cost", type=float, default=0.002,
-                    help="复盘每次换仓按双边计的成本 (默认 0.002 = 0.2%%)")
+    ap.add_argument("--recent-cost", type=float, default=0.0002,
+                    help="复盘每次换仓按双边计的成本（默认 0.0002 = 双边万2 = 单边万1，"
+                         "与生产口径一致；旧默认 0.002 会让页面数字比生产低 41%%）")
     ap.add_argument("--no-recent", action="store_true",
                     help="跳过「近期换仓复盘」板块（长历史 CSV 缺失时可用）")
     ap.add_argument("--out", default=None, help="HTML 输出路径")

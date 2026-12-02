@@ -345,7 +345,8 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
              pool: List[str], defensive: str, *, sticky: float = 1.0,
              enter_dev: float = 12.0, enter_lead: float = 15.0,
              exit_dev: float = 9.0, exit_lead: float = 10.0,
-             min_def_days: int = 5, buy: float = 0.001, sell: float = 0.001,
+             min_def_days: int = 5, buy: float = 1e-4, sell: float = 1e-4,
+             slip: float = 0.0,
              W: int = 20, MA: int = 20, value_engine: bool = True,
              loss_cool: Optional[float] = None, loss_days: int = 0,
              roc_q: Optional[float] = None, roc_days: int = 20,
@@ -415,7 +416,27 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
              # 空仓期替代载体（2026-11-01 研究用）：None = 现金零收益（现状）。
              # 传标的代码（如 "511010" 国债 / "511880" 货基）⇒ target=="CASH" 时
              # 按该标的日收益计息。默认 None ⇒ 逐位等价。
-             cash_proxy: Optional[str] = None) -> dict:
+             cash_proxy: Optional[str] = None,
+             # ---- 过热期改持「次名」而非防守位（2026-11-30 研究，默认 "" = 完全关闭）----
+             # 用户提议：过热触发后不切 512040（价值 ETF 涨幅小），改持当日动横第二/第三名，
+             #   等第一名降温后再换回头名 —— 目的是「充分利用资金」。
+             # ""        = 现状（切防守位 + 价值引擎）
+             # "second"  = 持当日动横第 2 名（实时取当日 rank，不锁定）
+             # "third"   = 持当日动横第 3 名
+             # "second_lock" = 进防守日锁定当时的第 2 名，整个防守期持有不动
+             # ⚠️ 只在 state=="DEF" 且 value_engine 允许持有（ve_ok）时生效；
+             #   ve_ok=False（价值引擎判「该卖」）仍持币 —— 保持原风控语义。
+             # ⚠️ 目标若已不可交易（未上市/停牌）自动退回防守位。
+             def_hold: str = "",
+             # 过热期持次名时，是否仍要求「次名自身未过热」（乖离 <= 该值，None=不检查）
+             def_hold_max_dev: Optional[float] = None,
+             # ---- 2026-11-30 研究：熔断门控（默认 None/False = 完全关闭、逐位等价）----
+             # cb_off：与 dates 对齐的布尔序列，True = 当日不看过热判据（不新进防守）；
+             # cb_off_scope：both（两条都关）/ dev（只关乖离）/ lead（只关领先度）/
+             #   exit（不拦新进，只做防守期内提前切回 —— 用于分解「进」与「出」两侧的贡献）；
+             # cb_off_force：True 且 scope=both/exit 时防守期内也立即切回轮动（绕过 min_def_days）。
+             cb_off: Optional[pd.Series] = None, cb_off_scope: str = "both",
+             cb_off_force: bool = False) -> dict:
     """策略B 状态机 (ROT / DEF)。value_engine=True 时防守期叠加价值引擎择时,
     不满足条件则持币 CASH —— 这会打破策略B「始终满仓」的设计, 属设计变更非缺陷。
 
@@ -511,6 +532,22 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
         roc_hold, roc_pct, roc_val, _roc_thr = roc_head_state(
             panel, pool, dates, W, roc_n, roc_q, roc_min_periods)
     roc_until = -1                       # P3 空仓到期日（含），仅 roc_q 开启时用
+    def_lock_code = None                 # 过热期持次名·锁定模式（def_hold="second_lock"）
+    # 熔断门控（2026-11-30 研究）：对齐 dates 的布尔数组；None = 关闭。
+    _cb_off_arr = None
+    cb_gate_days = 0                     # 门控生效天数（研究用）
+    if cb_off is not None:
+        _cb_off_arr = pd.Series(False, index=dates, dtype=bool)
+        _cb_off_arr.loc[cb_off.index.intersection(dates)] = cb_off.reindex(
+            cb_off.index.intersection(dates)).fillna(False).astype(bool).to_numpy()
+        _cb_off_arr = _cb_off_arr.to_numpy()
+    # 滑点（2026-12-02 审计 NEW-5）：**只影响成交价、不参与任何决策**。
+    #   换仓判据只看 ROC/乖离/领先度/低吸阈值，与成本无关 ⇒ 加滑点不改变
+    #   换仓日期、标的、持仓段数、胜率结构，只把净值曲线整体下移。
+    #   实现=等价于双边各加 slip，换仓成本由 (buy+sell) 变为 (buy+sell+2*slip)。
+    if slip:
+        buy += slip
+        sell += slip
     roc_cools: List[dict] = []           # P3 触发事件明细
     roc_days_n = 0
     gate_days_n = 0                      # 广度闸门生效天数（仅 gate_mask 开启时用）
@@ -549,18 +586,37 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
 
         prev_state = state
         reason = ""
+        # ---- 2026-11-30 研究：熔断门控（cb_off，默认 None = 完全关闭、逐位等价）----
+        #   cb_off = 与 dates 对齐的布尔序列；True 表示「当日不看过热判据」。
+        #   cb_off_scope：both = 乖离与领先度都关；dev = 只关乖离；lead = 只关领先度。
+        #   cb_off_force：True 且 scope=both 时，防守期内门控为 True 也立即切回轮动
+        #   （绕过 min_def_days）；默认 False 只拦「新进防守」，已在防守期的照常走出口。
+        _cb_on = bool(_cb_off_arr[i]) if _cb_off_arr is not None else False
+        if _cb_on:
+            cb_gate_days += 1
         if state == "ROT":
-            if (dev_eff == dev_eff and dev_eff > enter_dev) or \
-               (sig["lead"] == sig["lead"] and sig["lead"] > enter_lead):
+            _dev_fire = (dev_eff == dev_eff and dev_eff > enter_dev)
+            _lead_fire = (sig["lead"] == sig["lead"] and sig["lead"] > enter_lead)
+            if _cb_on:
+                if cb_off_scope in ("both", "dev"):
+                    _dev_fire = False
+                if cb_off_scope in ("both", "lead"):
+                    _lead_fire = False
+            if _dev_fire or _lead_fire:
                 state = "DEF"
                 def_days = 0
+                def_lock_code = None     # 新一次防守期 ⇒ 重新锁定次名
                 reason = (f"过热(乖离{dev_eff:+.2f}%>{enter_dev:.0f}%"
-                          if (dev_eff == dev_eff and dev_eff > enter_dev)
+                          if _dev_fire
                           else f"过热(领先{sig['lead']:+.2f}pp>{enter_lead:.0f}pp") \
                          + " -> 切防守"
         elif state == "DEF":
             def_days += 1
-            if (dev_eff == dev_eff and dev_eff < exit_dev) and \
+            if _cb_on and cb_off_force and cb_off_scope in ("both", "exit"):
+                state = "ROT"
+                def_days = 0
+                reason = "门控(熔断判据当日关闭) -> 切回轮动"
+            elif (dev_eff == dev_eff and dev_eff < exit_dev) and \
                (sig["lead"] == sig["lead"] and sig["lead"] < exit_lead) and \
                def_days >= min_def_days:
                 state = "ROT"
@@ -890,6 +946,31 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
             weak_entry_px = None
             ve_ok = (not value_engine) or bool(ve_hold.loc[dates[i]])
             target = defensive if ve_ok else "CASH"
+            # ---- 2026-11-30 研究：过热期改持次名（def_hold）----
+            if def_hold and ve_ok:
+                _dh = None
+                _rk2 = sig["rank"]
+                if def_hold == "second_lock":
+                    if def_lock_code is None:
+                        def_lock_code = (_rk2[1] if len(_rk2) > 1 else None)
+                    _dh = def_lock_code
+                elif def_hold.startswith("nth"):
+                    try:
+                        _k = int(def_hold[3:])
+                    except ValueError:
+                        _k = 2
+                    _dh = _rk2[_k - 1] if len(_rk2) >= _k else None
+                else:
+                    _k = 2 if def_hold == "second" else 3
+                    _dh = _rk2[_k - 1] if len(_rk2) >= _k else None
+                if _dh is not None and _dh not in (defensive, "CASH"):
+                    if def_hold_max_dev is not None:
+                        _dv2 = sig["dev"].get(_dh)
+                        if _dv2 is not None and _dv2 > def_hold_max_dev:
+                            _dh = None            # 次名自己也过热 ⇒ 退回防守位
+                    if _dh is not None:
+                        target = _dh
+                        reason = reason + f" | 过热期持次名{_dh}"
             if not ve_ok:
                 reason = reason + " | 价值引擎未触发 -> 持币"
         # ---- 动量买入的绝对波动率闸门（2026-11-03 研究，默认关闭 ⇒ 逐位等价）----
@@ -959,8 +1040,14 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                                  ("独立止损" if _stop else "基线回场"))))
                     dip5_code = None
             if dip5_code is None and target == "CASH" and held == "CASH":
-                # 虚拟末行禁止新开仓（见 dip5_no_new_on_last 说明）
-                _no_new = bool(dip5_no_new_on_last and i >= (end_i - 1))
+                # 🔴 2026-12-01 修（审计 P0-3）：原条件 `i >= (end_i - 1)` 是错的。
+                #   recent_rotations 传的 end_i = 虚拟行索引，而 range(start_i, end_i)
+                #   是右开区间 ⇒ 循环末根 = end_i-1 = **锚定日（真实交易日）**，
+                #   虚拟行根本不在循环里。原条件因此把「锚定日的新开低吸」整段屏蔽，
+                #   而实盘跟踪 `_kwm` 没有这个开关 ⇒ 同一份日报里回测线说「没触发」、
+                #   实盘线说「已开仓」。改为 `i >= end_i`：只可能命中虚拟行（若将来
+                #   循环含虚拟行），锚定日恢复正常开仓。
+                _no_new = bool(dip5_no_new_on_last and i >= end_i)
                 _row = _dip_roc5.iloc[i]
                 _cand = ([] if _no_new else
                          [c for c in _row.index
@@ -1126,6 +1213,7 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                 roc_cools=roc_cools, roc_n=roc_days_n,
                 weak_events=weak_events, weak_exit_log=weak_exit_log,
                 dip5_log=dip5_log, dip5_state=dip5_state,
+                cb_gate_days=cb_gate_days,
                 # 2026-10-28：暴露「当前是否处于抄底锁定期」——日报要像 D3 一样
                 # 显示抄底现在处在什么状态（第几天 / 距离场还差什么）。
                 weak_hold=weak_hold, weak_hold_i=int(weak_hold_i),
@@ -1254,10 +1342,25 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", default="2019-12-31", help="基点收盘 (=1.000)")
     ap.add_argument("--end", default="2026-12-31", help="终点(超出数据则取最新)")
-    ap.add_argument("--cost", type=float, default=0.002)
+    # 🔴 2026-12-01 修（审计 P0-5）：原默认 cost=0.002（双边千2）+ ve=1，
+    #   无参跑出来是 4.5302 —— 既不是文档说的「裸基线」，也不是生产口径
+    #   （LIVE_COMPOSITE + 单边万1 = 21.6034 全窗 / 16.6914 主窗）。更糟的是它会把
+    #   out/backtest_long.json 覆盖成这个四不像，而 make_backtest_long_report.py
+    #   直接读它生成 HTML 报告。
+    #   现统一为「单边万1 + 价值引擎开（与生产同）」：
+    #     · cost 与全部研究/文档一致；
+    #     · ve 保持 1 —— 生产链路 etf_rotation 也传 value_engine=True，
+    #       若改成 0 会多出第三个口径（实测主窗 5.4215，既非生产也非文档基准）。
+    #   无参跑 = 6.8074（主窗，模块全关）/ 年化 32.5% 左右，是「动横20+粘性带+
+    #   防守位+MA200择时」的明确定义基准。
+    ap.add_argument("--cost", type=float, default=0.0002,
+                    help="往返总成本（双边）；默认 0.0002 = 单边万1，与全部研究与文档口径一致")
+    ap.add_argument("--slippage-bp", type=float, default=0.0,
+                    help="单边滑点(bp)，默认 0 = 不计滑点。4.84≈半跳、8.67≈一跳；"
+                         "只影响成交价与净值，不改变任何换仓决策")
     ap.add_argument("--json", default=os.path.join(HERE, "out", "backtest_long.json"))
     ap.add_argument("--ve", type=int, default=1,
-                    help="1=防守期叠加价值引擎MA200择时(不满则持币) 0=满仓持防守位")
+                    help="1=防守期叠加价值引擎MA200择时(不满则持币) 0=满仓持防守位（默认 1，与生产一致）")
     ap.add_argument("--def", dest="def_code", default=DEFENSIVE,
                     help=f"覆盖防守标的 (默认 {DEFENSIVE}; 传 512880 可复现旧基线)")
     a = ap.parse_args()
@@ -1282,6 +1385,10 @@ def main():
     print(f"备选池({len(watch_only)}) : {' '.join(watch_only)}")
 
     buy = sell = a.cost / 2.0
+    _slip = a.slippage_bp / 10000.0
+    if _slip:
+        buy = sell = a.cost / 2.0 + _slip
+        print(f"滑点口径 : 单边 +{a.slippage_bp:g}bp ⇒ 单边合计 {buy*10000:.2f}bp（往返 {2*buy*100:.4f}%）")
     groups = OrderedDict()
     groups["main"] = ("策略B · 主选池(9只)", rot)
     groups["watch"] = (f"策略B · 备选池({len(watch_only)}只)", watch_only)

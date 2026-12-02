@@ -147,7 +147,15 @@ def build_message(ev, new):
     nav, cal = new.get("nav_default"), new.get("calmar_default")
     if nav:
         lines.append(f"组合净值 {nav:.4f}" + (f" ｜ Calmar {cal:.2f}" if cal else ""))
-    lines.append(f"今日应持：{_fmt_hold(new.get('hold_default'), new.get('hold_default_name'), new.get('cash_proxy'))}")
+    # 🔴 2026-12-01 修（审计 P0-8）：hold_default_ok=False 表示 recent 复算失败，
+    #   hold_default 只是「基础策略头名」的退化值，不是 D3+P3 主口径结论。
+    #   旧版无标记、直接按主口径推送 ⇒ 用户会照着一个假信号下单。
+    if new.get("hold_default_ok") is False:
+        lines.append("⚠ 主口径（D3+P3）计算失败，以下仅为**基础口径**参考，"
+                     "请先看日报页面再决定是否换仓")
+        lines.append(f"基础口径持仓：{_fmt_hold(new.get('hold_base'), new.get('hold_base_name'), new.get('cash_proxy'))}")
+    else:
+        lines.append(f"今日应持：{_fmt_hold(new.get('hold_default'), new.get('hold_default_name'), new.get('cash_proxy'))}")
     lines.append(SITE)
     return "\n".join(lines)
 
@@ -255,8 +263,11 @@ def main():
 
     new = load_json(a.state)
     if not new:
-        print(f"[notify] 读不到新快照 {a.state}，跳过")
-        return 0
+        # 🔴 2026-12-01 修（审计 P0-6）：原先 return 0 ⇒ state 文件缺失时
+        #   提醒整条静默消失，而 CI 仍显示绿色。改为非零退出，让 Actions 变红。
+        print(f"[notify] ✗ 读不到新快照 {a.state}（文件缺失或 JSON 损坏）",
+              file=sys.stderr)
+        return 2
 
     old = load_json(a.prev) if a.prev else load_prev_from_git(a.prev_ref)
     if not old:

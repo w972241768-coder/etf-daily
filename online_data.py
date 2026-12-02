@@ -451,6 +451,150 @@ def _load_adj_base(path: str):
         return None
 
 
+# 🔴 2026-11-30（Q2）：需要「T0 之后新分红补偿」的标的 —— 现金分红、且腾讯 qfq 为减法口径。
+# 必须与 fetch_adj_long.py::CASH_DIV 的键保持一致；新增分红标的时两处同步。
+# 为什么需要：拼接常数 m 在 T0 校准后不再变，若 T0 之后发生除息，不复权价真跌 D，
+# 而 m 不会跟着变 ⇒ 拼接段里出现一根假的 −D/P 单日跌幅，直接喂动横20 与低吸信号。
+#
+# ⚠️ 512040 已移除（2026-11-30）：它的腾讯「不复权/前复权」不满足加法假设（实测 263 个
+#    伪台阶），台阶检测永远走 implausible ⇒ 每次白跑 2 个请求 + 永久一条 ⚠ 行。
+#    它仍在 CASH_DIV（手工表驱动等比重建），只是没有自动补偿。
+DIV_CODES = ("510300", "511010")
+
+# 断言：DIV_CODES 必须是 CASH_DIV 的子集，否则说明两处不同步（code-critic MINOR-c）
+def _assert_div_codes():
+    try:
+        from fetch_adj_long import CASH_DIV
+    except Exception:                                # noqa: BLE001
+        return
+    extra = set(DIV_CODES) - set(CASH_DIV)
+    assert not extra, f"DIV_CODES 里 {extra} 不在 fetch_adj_long.CASH_DIV 中"
+
+
+def _tencent_raw_close(code: str, datalen: int = 260):
+    """腾讯**不复权**日K收盘 {Timestamp: close}（用于与 qfq 相减求分红台阶）。
+
+    失败返回 None。只用于 DIV_CODES 的诊断，量很小（≤3 只）。
+    """
+    sym = _tencent_sym(code)
+    # ⚠️ 末尾必须留逗号（qfq 槽位）：`...,day,,,260` 会被腾讯判为 bad params，
+    #    `...,day,,,260,` 才返回不复权的 node["day"]。2026-11-30 实测。
+    url = f"{TENCENT_KLINE}?param={sym},day,,,{datalen},"
+    try:
+        txt = _http_get(url, referer="https://gu.qq.com/")
+        node = (json.loads(txt).get("data") or {}).get(sym) or {}
+        rows = node.get("day")
+        if not rows:
+            return None
+        out = {}
+        for r in rows:
+            if len(r) < 6:
+                continue
+            try:
+                out[pd.Timestamp(str(r[0])[:10])] = float(r[2])
+            except (TypeError, ValueError):
+                continue
+        return out or None
+    except Exception:                                # noqa: BLE001
+        return None
+
+
+def _div_steps_probe(code: str, datalen: int = 260, t0=None):
+    """腾讯「不复权 − 前复权」台阶 → (steps, why, pending_step)。
+
+    why: "ok" 成功 / "unavailable" 取数失败 / "implausible" 双口径不满足加法假设（弃用）
+         / "short_window" 取数窗口没覆盖到 T0 / "pending"|"ok_pending" 末根未定格已剔除
+    pending_step: 被剔除的末根台阶（除息当天盘中），供调用方写进 info
+    台阶 = 该日除息、每份现金分红 D（精确，见 div_util.steps_from_raw_qfq）。
+    """
+    raw = _tencent_raw_close(code, datalen=datalen)
+    if not raw:
+        return None, "unavailable", None
+    code2, qdf = fetch_tencent_kline(code, datalen=datalen)
+    if qdf is None or not len(qdf):
+        return None, "unavailable", None
+    q = {pd.Timestamp(d): float(c) for d, c in zip(qdf["date"], qdf["close"])}
+    ks = sorted(set(raw) & set(q))
+    if len(ks) < 30:
+        return None, "unavailable", None
+    try:
+        from div_util import steps_from_raw_qfq, plausible
+    except Exception:                                # noqa: BLE001
+        return None, "unavailable", None
+    steps = steps_from_raw_qfq(ks, [raw[k] for k in ks], [q[k] for k in ks])
+    # 上限随窗口长度折算（260 根 → 7 个），并做**形态**校验（diff 的唯一值个数必须与台阶数
+    # 相称）。双口径不满足加法假设（如 512040 的温和漂移）⇒ 弃用，绝不能把噪声当分红。
+    _diff = [raw[k] - q[k] for k in ks]
+    if not plausible(steps, bars=len(ks), diff=_diff):
+        return None, "implausible", None
+    # 窗口必须覆盖到 T0：否则 T0 与窗口起点之间的除息会被静默漏补（code-critic 2026-11-30）
+    if t0 is not None and len(ks) and ks[0] > pd.Timestamp(t0):
+        return None, "short_window", None
+    # 「当日盘中未定格」那根 K 上的台阶：盘中价随时在动，raw−qfq 的抖动会误报 ⇒ 本次不补偿，
+    # 但要**明确告知**（原来静默丢弃，除息当天会既不加补偿、也不留任何痕迹）。
+    # 收盘后那根已定格，正常保留。
+    try:
+        _in_sess, _bj = _trade_session_now()
+        _today = pd.Timestamp(_bj.strftime("%Y-%m-%d"))
+        if steps and steps[-1][0] == ks[-1] and ks[-1] >= _today and _in_sess:
+            tail = steps[-1]
+            return steps[:-1], "pending", tail
+    except Exception:                                # noqa: BLE001
+        pass
+    return steps, "ok", None
+
+
+def _post_t0_div_offsets(raw_by, t0_by):
+    """T0 之后新除息「应补回的金额」→ ({code: Series(offset, index=date)}, notes)。
+
+    offset_t = Σ_{T0 < τ ≤ t} D_τ，单位=元/份，与**不复权**价同纲（乘 m 后即为前复权口径）。
+    【为什么是加法不是乘法】除息是不复权价的水平下移 D，经济上等价于持有者收到 D 现金；
+    补回只需 +D，不需要按比例缩放 —— 这样对「盘中快照价」同样成立（快照也是不复权价）。
+    【为什么只对 sina 源调用】腾讯兜底的 `res["df"]` 本身就是**前复权**序列，除息日没有
+    跳空（这正是复权的定义）；再 +D 就是重复计一次分红，会造出一根 +D/P 的**假上跳**
+    （code-critic 2026-11-30 实测：物理正确的行情会被抬到 +0.4417%）。
+    """
+    out, notes = {}, []
+    unavail, implaus, short = [], [], []
+    for c in [x for x in DIV_CODES if x in t0_by and x in raw_by]:
+        # 窗口必须覆盖 T0 之前（T0 距今可能已 >260 根，例如长历史很久没更新）
+        _bars = max(260, int((pd.Timestamp.now() - pd.Timestamp(t0_by[c])).days
+                             / 365.0 * 244) + 80)
+        steps, why, pending = _div_steps_probe(c, datalen=min(1600, _bars), t0=t0_by[c])
+        if steps is None:
+            ({"unavailable": unavail, "implausible": implaus,
+              "short_window": short}.get(why) or unavail).append(c)
+            continue
+        if pending is not None:
+            notes.append(f"⚠ {c} 今日（{pending[0]:%Y-%m-%d}）盘中有台阶 {pending[1]:g}，"
+                         f"疑当日除息但价格未定格，本次未补偿；收盘后重跑即会补上")
+        evs = [(d, D) for d, D in steps if d > t0_by[c]]
+        if not evs:
+            continue
+        raw = raw_by.get(c)
+        if raw is None or not len(raw):
+            continue
+        off = pd.Series(0.0, index=raw.index)
+        for d, D in evs:
+            off[raw.index >= d] += D
+        out[c] = off
+        notes.append(f"{c} T0({t0_by[c]:%Y-%m-%d}) 后检测到 "
+                     + "、".join(f"{d:%Y-%m-%d} 除息 {D:g}" for d, D in evs)
+                     + "，已按不复权价补回（否则会留下一根假跌幅）")
+    # 合并成最多两行，避免同一条网络故障把 info 刷满（腾讯 501 限流时三只会一起失败）
+    if unavail:
+        notes.append(f"⚠ 分红台阶检测不可用（腾讯不复权接口 501/不可达）："
+                     f"{','.join(unavail)}；T0 后若这些标的除息，动横会有假跌幅 —— "
+                     f"恢复后重跑 fetch_adj_long.py 更新长历史")
+    if implaus:
+        notes.append(f"⚠ {','.join(implaus)} 的腾讯双口径不满足加法假设，台阶检测不适用；"
+                     f"该标的 T0 后除息无自动防护，分红表须人工维护")
+    if short:
+        notes.append(f"⚠ {','.join(short)} 取数窗口未覆盖到 T0，T0 与窗口起点之间的除息"
+                     f"可能漏补；请重跑 fetch_adj_long.py")
+    return out, notes
+
+
 def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
                  cache=True, cache_tag=None, live_quote=True):
     """在线日线（默认 = 新浪不复权 × 前复权因子校正）。
@@ -492,7 +636,7 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
     # ---- 前复权因子：F(T0) = 不复权(T0) / 前复权(T0)，T0 = 与长历史的最后共有时 ----
     adj_path, adj_end = find_adj_csv(adj_csv)
     base = _load_adj_base(adj_path) if adj_path else None
-    mult, factors, adj_note_codes = {}, {}, []
+    mult, factors, adj_note_codes, t0_by = {}, {}, [], {}
     if base:
         raw_by = {c: g.sort_values("date").set_index("date")["close"].astype(float)
                   for c, g in res["df"].groupby("code")}
@@ -506,6 +650,7 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
                     t0 = common[-1]
                     q0, r0 = float(s_q.loc[t0]), float(s_raw.loc[t0])
                     if q0 > 0 and r0 > 0:
+                        t0_by[c] = t0
                         if family == "sina":
                             m, repF = q0 / r0, r0 / q0   # 不复权→前复权: 乘 adj/raw
                         else:
@@ -534,6 +679,24 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
     df["_m"] = df["code"].map(mult).astype(float)
     df["close"] = df["close"] * df["_m"]
     df = df.drop(columns=["_m"])
+
+    # ---- 🔴 2026-11-30（Q2）：T0 之后的新分红补偿（先算，最后统一施加）----
+    # 只算 offset、不立刻改 df：盘中快照/补K线还会覆写 close，必须等它们写完再一次性 +offset，
+    # 否则快照那一行会漏补偿（快照价同样是不复权价，也要 +D）。
+    # ⚠️ **只在 family=="sina"（不复权源）时补偿**：腾讯兜底是 qfq 前复权序列，
+    #    它在除息日**没有跳空**（这是复权的定义），再 +D 就是重复计一次分红。
+    div_off, div_notes = ({}, [])
+    if base and t0_by and family == "sina":
+        try:
+            div_off, div_notes = _post_t0_div_offsets(raw_by, t0_by)
+        except Exception as _e:                      # noqa: BLE001
+            div_notes = [f"⚠ T0 后分红补偿失败（{_e!r}），本次未补偿；"
+                         f"T0 后若有除息动横会有假跌幅"]
+    elif base and t0_by and family == "tencent":
+        div_notes = ["腾讯兜底走前复权序列，除息日无跳空，不做 +D 补偿"
+                     "（代价：T0 后若有除息，收益口径不含该笔分红，量级 ≤1%）"]
+    for _t in div_notes:
+        info.append("[ONLINE] " + _t)
 
     # ---- 盘中实时 / 收盘后空窗期补全 ----
     in_session, bj = _trade_session_now()
@@ -592,6 +755,20 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
                     appended = True
                     info.append(f"[ONLINE] 收盘后空窗期补全：{_src_label(family)}日线尚未发布当日K线，"
                                 f"已用行情快照收盘价补 {n_upd} 只标的的当日K线")
+
+    # ---- T0 后分红补偿：所有写价动作（含快照/补K线）都完成后统一施加 ----
+    if div_off:
+        for c, off in div_off.items():
+            sub = df["code"] == c
+            if not sub.any():
+                continue
+            try:
+                add = off.reindex(df.loc[sub, "date"].values,
+                                  method="ffill").fillna(0.0).values
+            except (ValueError, TypeError):
+                continue
+            df.loc[sub, "close"] = (df.loc[sub, "close"].astype(float)
+                                    + add * mult.get(c, 1.0))
 
     # 当日缓存（供失败回退时复用）
     if cache and df is not None:
