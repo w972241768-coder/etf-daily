@@ -45,11 +45,49 @@ def calculate(frame, today):
     p = result.get('p3') or {}
     if not p.get('ok') or result.get('asof') != today or not p.get('hold'):
         raise ValueError('主口径未更新')
-    if p['hold'] == 'CASH':
-        return '511010 国债ETF'
-    if p['hold'] not in required:
+    if p['hold'] not in required | {'CASH'}:
         raise ValueError('标的异常')
-    return f"{p['hold']} {p['hold_name']}"
+    return operation_note(p)
+
+
+def operation_note(p):
+    def label(code, name):
+        if code in ('CASH', '511010'):
+            return '511010 国债ETF'
+        return f"{code} {name or ''}".strip()
+
+    old, new = p.get('prev_hold'), p['hold']
+    before = label(old, p.get('prev_hold_name')) if old else '待核对'
+    after = label(new, p.get('hold_name'))
+    if not old:
+        action = '先核对持仓'
+        steps = ['缺少前一交易日记录，请先核对日报和账户，暂不按邮件换仓。']
+    elif before.split()[0] == after.split()[0]:
+        action = '继续持有'
+        steps = [f'若已持有 {after}，今日无需换仓或重复买入。']
+    else:
+        action = '换仓'
+        steps = [f'若账户与昨日策略一致，先卖出 {before}。',
+                 f'确认成交后，再按原计划买入 {after}。']
+    lines = [f'【今日操作】{action}', *steps, '',
+             f'上一交易日策略持仓  {before}', f'今日目标持仓  {after}']
+    if p.get('dip5_active'):
+        lines.append(f"低吸持仓第 {p['dip5_day']} 天，计划持有 {p['dip5_hold_n']} 天，可提前退出。")
+    elif p.get('weak_active'):
+        lines.append('当前由弱势抄底规则持有。')
+    elif new == 'CASH':
+        lines.append('防守期间持有国债ETF。')
+        if p.get('cash_reason'):
+            lines.append(str(p['cash_reason']))
+    trade = next((x for x in p.get('rows', []) if x.get('open') and x.get('to') == new), None)
+    if trade and trade.get('reason'):
+        reason = trade['reason'].replace('pp', '个百分点').replace(' -> ', '，')
+        if reason.count('(') == reason.count(')') + 1:
+            reason += ')'
+        lines.append(f"本次建仓依据（{trade['date']}）  {reason}")
+    lines.extend(['', '若已调至目标仓位，请勿重复下单。若实际持仓与策略不符，请先核对成交记录。',
+                  '盘中预览，收盘结果可能变化。'])
+    return chr(10).join(lines)
 
 
 def preview():
@@ -85,8 +123,7 @@ def main():
     wait_until(target)
     if now() >= target + timedelta(minutes=2) or (now()-stamp).total_seconds() > 120:
         raise RuntimeError('超时或报价过期，未发送')
-    msg = (f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n'
-           f'策略目标持仓 {holding}\n盘中预览，收盘结果可能变化。请核对实际持仓。')
+    msg = f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n\n{holding}\n'
     deliver(msg)
 
 
@@ -102,7 +139,7 @@ def deliver(msg):
             raise RuntimeError("QQ 邮箱配置不完整")
         mail = EmailMessage()
         mail["From"] = mail["To"] = account
-        mail["Subject"] = "ETF 轮动 · 尾盘预览"
+        mail["Subject"] = "ETF 轮动 · 尾盘预览" + next(("｜" + a for a in ("继续持有", "换仓", "先核对持仓") if "【今日操作】" + a in msg), "")
         mail.set_content(msg)
         try:
             with smtplib.SMTP_SSL("smtp.qq.com", 465, timeout=15,
