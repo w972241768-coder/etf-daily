@@ -71,14 +71,33 @@ def operation_note(p):
                 extras=extras, reason=reason, reason_date=reason_date)
 
 
-def render_text(n):
-    lines = [f"【今日操作】{n['action']}", *(t for _, t in n['steps']), '',
-             f"上一交易日策略持仓  {n['before']}", f"今日目标持仓  {n['after']}",
-             *n['extras']]
+def headline(n):
+    """通知栏只显示「标题 + 正文前两行」，最要紧的信息必须放在这两处。
+
+    标题放：要不要换仓 + 换完持有什么（或继续持有什么）。
+    正文首行放：从哪只换到哪只（或继续持有哪只），不带日期时间。
+    """
+    if n['action'] == '换仓':
+        return f"【换仓】买 {n['after']}", f"卖出 {n['before']} → 买入 {n['after']}"
+    if n['action'] == '继续持有':
+        return f"【持有】{n['after']}", f"继续持有 {n['after']}，今日无需换仓"
+    return "【核对】持仓待确认", "缺少上一交易日记录，请先核对账户，暂不换仓"
+
+
+def render_text(n, day=None, stamp=None):
+    """纯文本版。通知栏通常只截前两行，所以第 1 行放结论、第 2 行放补充状态。"""
+    _, lead = headline(n)
+    lines = [lead]
+    if n['extras']:
+        lines.append(n['extras'][0])
+    lines.extend(['', *(t for _, t in n['steps']), '',
+                  f"上一交易日策略持仓  {n['before']}"])
     if n['reason']:
         lines.append(f"本次建仓依据（{n['reason_date']}）  {n['reason']}")
     lines.extend(['', '若已调至目标仓位，请勿重复下单。若实际持仓与策略不符，请先核对成交记录。',
                   '盘中预览，收盘结果可能变化。'])
+    if day:
+        lines.append(f"{day:%Y-%m-%d} 北京时间" + (f"，最早报价 {stamp:%H:%M:%S}" if stamp else ""))
     return chr(10).join(lines)
 
 
@@ -96,6 +115,17 @@ def render_html(n, day, stamp):
     # 只有换仓时才有「卖出/买入」方向，此时才上红绿；不换仓保持中性色。
     before_color = GREEN if n['action'] == '换仓' else INK
     after_color = RED if n['action'] == '换仓' else INK
+
+    # 顶部摘要：换仓时直接把「卖出哪只 → 买入哪只」摆出来，扫一眼即可。
+    # ⚠️ 这段是通知栏能看到的正文开头，不要在它前面再放任何标语或日期。
+    if n['action'] == '换仓':
+        summary = (f'卖出 <b style="color:{GREEN};">{esc(n["before"])}</b>'
+                   f'<span style="color:{FAINT};"> → </span>'
+                   f'买入 <b style="color:{RED};">{esc(n["after"])}</b>')
+    elif n['action'] == '继续持有':
+        summary = f'<b style="color:{INK};">{esc(n["after"])}</b>，今日无需换仓'
+    else:
+        summary = f'<b style="color:{INK};">{esc(n["after"])}</b>（待与账户核对）'
 
     rows = []
     for i, (kind, text) in enumerate(n['steps'], 1):
@@ -132,13 +162,13 @@ def render_html(n, day, stamp):
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" '
         'style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;'
         'border-radius:12px;">'
-        # 标题
+        # 标题区：结论在前，品牌标语移到页脚
         '<tr><td style="padding:22px 24px 0;">'
-        f'<div style="font-size:12px;letter-spacing:1px;color:{FAINT};">ETF 轮动 · 尾盘预览</div>'
-        f'<div style="margin-top:6px;font-size:24px;font-weight:700;color:{color};">'
+        f'<div style="font-size:26px;font-weight:700;line-height:1.25;color:{color};">'
         f'{action}</div>'
-        f'<div style="margin-top:6px;font-size:12px;color:{FAINT};">'
-        f'{esc(f"{day:%Y-%m-%d}")} 北京时间 · 最早报价 {esc(f"{stamp:%H:%M:%S}")}'
+        f'<div style="margin-top:8px;font-size:17px;line-height:1.55;">{summary}</div>'
+        f'<div style="margin-top:8px;font-size:12px;color:{FAINT};">'
+        f'ETF 轮动 · {esc(f"{day:%Y-%m-%d}")} 北京时间 · 最早报价 {esc(f"{stamp:%H:%M:%S}")}'
         '</div></td></tr>'
         # 操作块
         '<tr><td style="padding:16px 24px 0;">'

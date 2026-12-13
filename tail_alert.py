@@ -84,12 +84,13 @@ def main():
     wait_until(target)
     if now() >= target + timedelta(minutes=2) or (now()-stamp).total_seconds() > 120:
         raise RuntimeError('超时或报价过期，未发送')
-    text = f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n\n{mf.render_text(note)}\n'
+    title, _ = mf.headline(note)
+    text = mf.render_text(note, target, stamp) + '\n'
     html = mf.render_html(note, target, stamp)
-    deliver(text, html, note['action'])
+    deliver(text, html, title)
 
 
-def deliver(text, html=None, action=''):
+def deliver(text, html=None, title=''):
     account = os.getenv("ETF_QQ_ADDRESS", "").strip()
     auth = os.getenv("ETF_QQ_SMTP_AUTH", "").strip()
     if account or auth:
@@ -101,7 +102,8 @@ def deliver(text, html=None, action=''):
             raise RuntimeError("QQ 邮箱配置不完整")
         mail = EmailMessage()
         mail["From"] = mail["To"] = account
-        mail["Subject"] = "ETF 轮动 · 尾盘预览" + (f"｜{action}" if action else "")
+        # 标题就是通知栏最显眼的一行：放「要不要换仓 + 换完持有哪只」。
+        mail["Subject"] = "ETF轮动 " + (title or "尾盘预览")
         mail.set_content(text)                    # 纯文本兜底（不支持 HTML 的客户端）
         if html:
             mail.add_alternative(html, subtype="html")
@@ -116,7 +118,7 @@ def deliver(text, html=None, action=''):
         return
     if not os.environ.get("PUSHPLUS_TOKEN"):
         raise RuntimeError("未设置提醒渠道")
-    response = json.loads(notify.send_pushplus(text, 'ETF 轮动 · 尾盘预览'))
+    response = json.loads(notify.send_pushplus(text, 'ETF轮动 ' + (title or '尾盘预览')))
     if str(response.get('code')) != '200':
         raise RuntimeError('PushPlus 未受理，请检查渠道设置')
     print('PushPlus 已受理，最终送达以微信为准')
