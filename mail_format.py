@@ -78,9 +78,9 @@ def headline(n):
     正文首行放：从哪只换到哪只（或继续持有哪只），不带日期时间。
     """
     if n['action'] == '换仓':
-        return f"【换仓】买 {n['after']}", f"卖出 {n['before']} → 买入 {n['after']}"
+        return f"【换】{n['after']}", f"卖出 {n['before']} → 买入 {n['after']}"
     if n['action'] == '继续持有':
-        return f"【持有】{n['after']}", f"继续持有 {n['after']}，今日无需换仓"
+        return f"【持】{n['after']}", f"继续持有 {n['after']}，今日无需换仓"
     return "【核对】持仓待确认", "缺少上一交易日记录，请先核对账户，暂不换仓"
 
 

@@ -102,8 +102,8 @@ def deliver(text, html=None, title=''):
             raise RuntimeError("QQ 邮箱配置不完整")
         mail = EmailMessage()
         mail["From"] = mail["To"] = account
-        # 标题就是通知栏最显眼的一行：放「要不要换仓 + 换完持有哪只」。
-        mail["Subject"] = "ETF轮动 " + (title or "尾盘预览")
+        # 标题就是通知栏最显眼的一行，尽量短：【换】518880 黄金ETF
+        mail["Subject"] = title or "ETF轮动 尾盘预览"
         mail.set_content(text)                    # 纯文本兜底（不支持 HTML 的客户端）
         if html:
             mail.add_alternative(html, subtype="html")
@@ -118,7 +118,7 @@ def deliver(text, html=None, title=''):
         return
     if not os.environ.get("PUSHPLUS_TOKEN"):
         raise RuntimeError("未设置提醒渠道")
-    response = json.loads(notify.send_pushplus(text, 'ETF轮动 ' + (title or '尾盘预览')))
+    response = json.loads(notify.send_pushplus(text, title or 'ETF轮动 尾盘预览'))
     if str(response.get('code')) != '200':
         raise RuntimeError('PushPlus 未受理，请检查渠道设置')
     print('PushPlus 已受理，最终送达以微信为准')
