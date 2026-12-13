@@ -10,6 +10,7 @@ import etf_backtest_long as engine
 import online_data as od
 import recent_rotations as rr
 import notify
+import mail_format as mf
 
 BJ = timezone(timedelta(hours=8))
 
@@ -47,47 +48,7 @@ def calculate(frame, today):
         raise ValueError('主口径未更新')
     if p['hold'] not in required | {'CASH'}:
         raise ValueError('标的异常')
-    return operation_note(p)
-
-
-def operation_note(p):
-    def label(code, name):
-        if code in ('CASH', '511010'):
-            return '511010 国债ETF'
-        return f"{code} {name or ''}".strip()
-
-    old, new = p.get('prev_hold'), p['hold']
-    before = label(old, p.get('prev_hold_name')) if old else '待核对'
-    after = label(new, p.get('hold_name'))
-    if not old:
-        action = '先核对持仓'
-        steps = ['缺少前一交易日记录，请先核对日报和账户，暂不按邮件换仓。']
-    elif before.split()[0] == after.split()[0]:
-        action = '继续持有'
-        steps = [f'若已持有 {after}，今日无需换仓或重复买入。']
-    else:
-        action = '换仓'
-        steps = [f'若账户与昨日策略一致，先卖出 {before}。',
-                 f'确认成交后，再按原计划买入 {after}。']
-    lines = [f'【今日操作】{action}', *steps, '',
-             f'上一交易日策略持仓  {before}', f'今日目标持仓  {after}']
-    if p.get('dip5_active'):
-        lines.append(f"低吸持仓第 {p['dip5_day']} 天，计划持有 {p['dip5_hold_n']} 天，可提前退出。")
-    elif p.get('weak_active'):
-        lines.append('当前由弱势抄底规则持有。')
-    elif new == 'CASH':
-        lines.append('防守期间持有国债ETF。')
-        if p.get('cash_reason'):
-            lines.append(str(p['cash_reason']))
-    trade = next((x for x in p.get('rows', []) if x.get('open') and x.get('to') == new), None)
-    if trade and trade.get('reason'):
-        reason = trade['reason'].replace('pp', '个百分点').replace(' -> ', '，')
-        if reason.count('(') == reason.count(')') + 1:
-            reason += ')'
-        lines.append(f"本次建仓依据（{trade['date']}）  {reason}")
-    lines.extend(['', '若已调至目标仓位，请勿重复下单。若实际持仓与策略不符，请先核对成交记录。',
-                  '盘中预览，收盘结果可能变化。'])
-    return chr(10).join(lines)
+    return mf.operation_note(p)
 
 
 def preview():
@@ -117,17 +78,18 @@ def main():
     if now() >= target + timedelta(minutes=2):
         raise RuntimeError('已错过尾盘提醒窗口')
     try:
-        holding, stamp = preview()
+        note, stamp = preview()
     except Exception as exc:
         raise RuntimeError('无可用当日信号，可能休市或数据异常，未发送') from exc
     wait_until(target)
     if now() >= target + timedelta(minutes=2) or (now()-stamp).total_seconds() > 120:
         raise RuntimeError('超时或报价过期，未发送')
-    msg = f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n\n{holding}\n'
-    deliver(msg)
+    text = f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n\n{mf.render_text(note)}\n'
+    html = mf.render_html(note, target, stamp)
+    deliver(text, html, note['action'])
 
 
-def deliver(msg):
+def deliver(text, html=None, action=''):
     account = os.getenv("ETF_QQ_ADDRESS", "").strip()
     auth = os.getenv("ETF_QQ_SMTP_AUTH", "").strip()
     if account or auth:
@@ -139,8 +101,10 @@ def deliver(msg):
             raise RuntimeError("QQ 邮箱配置不完整")
         mail = EmailMessage()
         mail["From"] = mail["To"] = account
-        mail["Subject"] = "ETF 轮动 · 尾盘预览" + next(("｜" + a for a in ("继续持有", "换仓", "先核对持仓") if "【今日操作】" + a in msg), "")
-        mail.set_content(msg)
+        mail["Subject"] = "ETF 轮动 · 尾盘预览" + (f"｜{action}" if action else "")
+        mail.set_content(text)                    # 纯文本兜底（不支持 HTML 的客户端）
+        if html:
+            mail.add_alternative(html, subtype="html")
         try:
             with smtplib.SMTP_SSL("smtp.qq.com", 465, timeout=15,
                                   context=ssl.create_default_context()) as smtp:
@@ -152,7 +116,7 @@ def deliver(msg):
         return
     if not os.environ.get("PUSHPLUS_TOKEN"):
         raise RuntimeError("未设置提醒渠道")
-    response = json.loads(notify.send_pushplus(msg, 'ETF 轮动 · 尾盘预览'))
+    response = json.loads(notify.send_pushplus(text, 'ETF 轮动 · 尾盘预览'))
     if str(response.get('code')) != '200':
         raise RuntimeError('PushPlus 未受理，请检查渠道设置')
     print('PushPlus 已受理，最终送达以微信为准')
