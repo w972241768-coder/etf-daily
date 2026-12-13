@@ -1,0 +1,40 @@
+name: ETF 14点55尾盘微信预览
+on:
+  schedule:
+    - cron: "40 6 * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: etf-tail-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 21
+    steps:
+      - id: config
+        env:
+          KEY: ${{ secrets.ETF_PUSHPLUS_TOKEN }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "enabled=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::未设置 ETF_PUSHPLUS_TOKEN，未启用微信提醒"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.enabled == 'yes'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.config.outputs.enabled == 'yes'
+        with:
+          python-version: "3.13"
+      - if: steps.config.outputs.enabled == 'yes'
+        run: python -m pip install "pandas==2.3.3" "numpy==2.5.2" requests
+      - if: steps.config.outputs.enabled == 'yes'
+        env:
+          TZ: Asia/Shanghai
+          PUSHPLUS_TOKEN: ${{ secrets.ETF_PUSHPLUS_TOKEN }}
+          OPENBLAS_NUM_THREADS: "1"
+        run: python tail_alert.py

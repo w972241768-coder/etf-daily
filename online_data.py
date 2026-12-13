@@ -202,7 +202,7 @@ def sina_quotes_ex(codes):
                     prev = float(p[2])
                 except ValueError:
                     pass
-                out[code] = dict(px=px, date=d[:10], prev=prev)
+                out[code] = dict(px=px, date=d[:10], prev=prev, time=p[31] if len(p)>31 else "")
         return out
     except Exception:                                # noqa: BLE001
         return {}
@@ -403,7 +403,7 @@ def tencent_quotes_ex(codes):
                 prev = float(p[4])
             except ValueError:
                 prev = None
-            out[code] = dict(px=px, date=d, prev=prev)
+            out[code] = dict(px=px, date=d, prev=prev, time=p[30][8:14] if len(p)>30 else "")
         return out
     except Exception:                                # noqa: BLE001
         return {}
