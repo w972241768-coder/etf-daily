@@ -87,8 +87,34 @@ def main():
         raise RuntimeError('超时或报价过期，未发送')
     msg = (f'{target:%Y-%m-%d} 北京时间，最早报价 {stamp:%H:%M:%S}\n'
            f'策略目标持仓 {holding}\n盘中预览，收盘结果可能变化。请核对实际持仓。')
-    if not os.environ.get('PUSHPLUS_TOKEN'):
-        raise RuntimeError('缺少微信推送配置')
+    deliver(msg)
+
+
+def deliver(msg):
+    account = os.getenv("ETF_QQ_ADDRESS", "").strip()
+    auth = os.getenv("ETF_QQ_SMTP_AUTH", "").strip()
+    if account or auth:
+        import smtplib
+        import ssl
+        import re
+        from email.message import EmailMessage
+        if not auth or not re.fullmatch(r"[0-9]+@qq\.com", account):
+            raise RuntimeError("QQ 邮箱配置不完整")
+        mail = EmailMessage()
+        mail["From"] = mail["To"] = account
+        mail["Subject"] = "ETF 轮动 · 尾盘预览"
+        mail.set_content(msg)
+        try:
+            with smtplib.SMTP_SSL("smtp.qq.com", 465, timeout=15,
+                                  context=ssl.create_default_context()) as smtp:
+                smtp.login(account, auth)
+                smtp.send_message(mail)
+        except (OSError, smtplib.SMTPException):
+            raise RuntimeError("QQ 邮箱提交失败，请核对授权状态和网络") from None
+        print("QQ 邮件已提交，收件以邮箱为准")
+        return
+    if not os.environ.get("PUSHPLUS_TOKEN"):
+        raise RuntimeError("未设置提醒渠道")
     response = json.loads(notify.send_pushplus(msg, 'ETF 轮动 · 尾盘预览'))
     if str(response.get('code')) != '200':
         raise RuntimeError('PushPlus 未受理，请检查渠道设置')
