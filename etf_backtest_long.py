@@ -341,6 +341,23 @@ def roc_head_hold(panel: pd.DataFrame, pool: List[str], dates: pd.DatetimeIndex,
     return roc_head_state(panel, pool, dates, W, n, q, min_periods)[0]
 
 
+def _switch_open_return(panel, panel_open, i, held, target, cash_proxy):
+    """旧仓隔夜与新仓日内复合。沿用缺价时该段收益按零处理的约定。"""
+    def leg(code, overnight):
+        if code == "CASH":
+            code = cash_proxy
+        if not code or code not in panel or code not in panel_open:
+            return 1.0
+        op = panel_open[code].iloc[i + 1]
+        start, end = ((panel[code].iloc[i], op) if overnight
+                      else (op, panel[code].iloc[i + 1]))
+        if pd.isna(start) or pd.isna(end) or start <= 0 or end <= 0:
+            return 1.0
+        return end / start
+
+    return leg(held, True) * leg(target, False) - 1.0
+
+
 def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: int,
              pool: List[str], defensive: str, *, sticky: float = 1.0,
              enter_dev: float = 12.0, enter_lead: float = 15.0,
@@ -1109,22 +1126,9 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
         # ★★ 成交时点（2026-11-01 二次修正）：买卖必须同一时刻。
         # 旧实现只算新仓 open_T1→close_T1，漏了旧仓 close_T→open_T1 的隔夜跳空
         # ⇒ 等于「用昨日收盘卖旧、今日开盘买新」，时间穿越，虚增收益（曾误报 +12%）。
-        # 正确：旧仓先持到 open_T1（吃隔夜跳空），再换新仓；换到 CASH 时只剩隔夜段。
+        # 次开换仓时 CASH 对应实际持有的国债。未配置代理时纯现金收益为零。
         if panel_open is not None and switched:
-            _rs = 0.0
-            if held != "CASH" and held in panel.columns \
-                    and held in panel_open.columns:
-                _po = panel_open[held].iloc[i + 1]
-                _pc = panel[held].iloc[i]
-                if not pd.isna(_po) and not pd.isna(_pc) and _pc != 0:
-                    _rs = _po / _pc - 1.0
-            ret = _rs
-            if target != "CASH" and target in panel.columns \
-                    and target in panel_open.columns:
-                p0 = panel_open[target].iloc[i + 1]
-                p1 = panel[target].iloc[i + 1]
-                if not pd.isna(p0) and not pd.isna(p1) and p0 != 0:
-                    ret = (1.0 + _rs) * (p1 / p0) - 1.0
+            ret = _switch_open_return(panel, panel_open, i, held, target, cash_proxy)
         elif target in panel.columns:
             p0 = panel[target].iloc[i]
             p1 = panel[target].iloc[i + 1]
