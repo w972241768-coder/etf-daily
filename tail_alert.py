@@ -104,9 +104,12 @@ def already_sent():
     me = os.getenv('GITHUB_RUN_ID')
     if not (repo and token and me):
         return False                       # 本地手动运行：不做去重
-    day = now().date()
-    window_start = datetime(day.year, day.month, day.day,
-                            WINDOW_START[0], WINDOW_START[1], tzinfo=BJ)
+    # ⚠️ 用 FRESH_FROM（14:54:15）而不是 WINDOW_START（14:40）作为分界：
+    #    14:40~14:54:15 之间的触发会「早到退出」，那也是 success，
+    #    若按 14:40 算，14:55 那次会把它们误判成「今天已发」而跳过，整天一封都发不出。
+    #    只有 14:54:15 之后启动的运行才可能真的发过信。
+    ref = now()
+    window_start = _at(ref, FRESH_FROM)
     branch = os.getenv('GITHUB_REF_NAME') or 'main'
     url = (f'https://api.github.com/repos/{repo}/actions/workflows/tail-alert.yml'
            f'/runs?status=success&branch={branch}&per_page=30')
