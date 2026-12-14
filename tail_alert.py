@@ -70,20 +70,100 @@ def preview():
     return calculate(data['df'], now().date().isoformat()), min(stamps)
 
 
+# 尾盘窗口（北京时间）：
+#   14:40 起允许任务启动（外部定时器在这个区间每 5 分钟触发一次）
+#   14:54:15 之后取实时行情，14:55 发出
+#   14:59 之后作废，避免用一个偏离收盘太远的信号让人下单
+WINDOW_START = (14, 40)
+FRESH_FROM = (14, 54, 15)
+TARGET = (14, 55)
+DEADLINE = (14, 59)
+
+
+def _at(ref, hm, sec=0):
+    """把 ref 那一天的时刻换成 hm。
+
+    ⚠️ ref 必须是 datetime（date 的 replace 不接受 hour/minute）。
+    """
+    return ref.replace(hour=hm[0], minute=hm[1], second=(hm[2] if len(hm) > 2 else sec),
+                       microsecond=0)
+
+
+def already_sent():
+    """当天是否已有一次成功的推送。
+
+    GitHub 的 schedule 不可靠，所以窗口内会被触发多次（外部定时器 + 自带 cron）。
+    这里查本 workflow 今天更早的成功运行：有就跳过，避免一天发四封一样的邮件。
+
+    只认「比本次运行更早」的成功记录 —— 本次自己还没结束，不会被算进去。
+    查询失败时返回 False（宁可多发一封，也不整天不吭声）。
+    """
+    import urllib.request
+    repo = os.getenv('GITHUB_REPOSITORY')
+    token = os.getenv('GITHUB_TOKEN')
+    me = os.getenv('GITHUB_RUN_ID')
+    if not (repo and token and me):
+        return False                       # 本地手动运行：不做去重
+    day = now().date()
+    window_start = datetime(day.year, day.month, day.day,
+                            WINDOW_START[0], WINDOW_START[1], tzinfo=BJ)
+    branch = os.getenv('GITHUB_REF_NAME') or 'main'
+    url = (f'https://api.github.com/repos/{repo}/actions/workflows/tail-alert.yml'
+           f'/runs?status=success&branch={branch}&per_page=30')
+    req = urllib.request.Request(url, headers={
+        'Authorization': f'Bearer {token}',
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            runs = json.load(r).get('workflow_runs', [])
+    except Exception as exc:               # noqa: BLE001
+        print(f'[tail] 去重查询失败（{type(exc).__name__}），继续发送')
+        return False
+    for run in runs:
+        if str(run.get('id')) == str(me):
+            continue
+        created = run.get('created_at') or ''
+        try:
+            ts = datetime.strptime(created, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if ts.astimezone(BJ) >= window_start and int(run.get('id', 0)) < int(me):
+            print(f'[tail] 今天 {ts.astimezone(BJ):%H:%M} 的运行 {run.get("id")} 已发送，本次跳过')
+            return True
+    return False
+
+
 def main():
-    target = now().replace(hour=14, minute=55, second=0, microsecond=0)
-    if now().weekday() >= 5 or now() < target - timedelta(minutes=25):
-        raise RuntimeError('不在尾盘任务时段')
-    wait_until(target - timedelta(seconds=45))
-    if now() >= target + timedelta(minutes=2):
-        raise RuntimeError('已错过尾盘提醒窗口')
+    ref = now()
+    start = _at(ref, WINDOW_START)
+    fresh_at = _at(ref, FRESH_FROM)
+    target = _at(ref, TARGET)
+    deadline = _at(ref, DEADLINE)
+    if now().weekday() >= 5 or not start <= now() < deadline:
+        # 窗口外是常态（外部定时器/自带 cron 都可能在窗口边缘多触发一次），
+        # 不是故障，安静退出即可，别把 Actions 刷成红色。
+        print(f'[tail] {now():%H:%M} 不在 14:40~14:59 窗口内，跳过')
+        return
+    if already_sent():
+        return
+    if now() < fresh_at:
+        # ⚠️ 不能在这里「等到 14:54:15 再发」：窗口内会有 14:40/14:45/14:50 多次触发，
+        #    它们会一起等到 14:55 同时发信，already_sent() 那时还没看到成功记录，去重失效。
+        #    早到的直接退出，只让 14:54:15 之后的触发干活。
+        print(f'[tail] {now():%H:%M:%S} 早于 14:54:15，等下一轮触发')
+        return
     try:
         note, stamp = preview()
     except Exception as exc:
         raise RuntimeError('无可用当日信号，可能休市或数据异常，未发送') from exc
-    wait_until(target)
-    if now() >= target + timedelta(minutes=2) or (now()-stamp).total_seconds() > 120:
+    if now() < target:
+        wait_until(target)                 # 保持 14:55 这个发送时点不变
+    if now() >= deadline or (now() - stamp).total_seconds() > 120:
         raise RuntimeError('超时或报价过期，未发送')
+    # 等待期间可能已有另一条触发先发出去了，发信前再确认一次
+    if already_sent():
+        return
     title, _ = mf.headline(note)
     text = mf.render_text(note, target, stamp) + '\n'
     html = mf.render_html(note, target, stamp)

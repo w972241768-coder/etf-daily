@@ -1,11 +1,24 @@
 name: ETF 14点55尾盘预览
+
+# 触发方式：
+#   ① 外部定时器（cron-job.org）在 14:40~14:58 之间每 5 分钟调一次 workflow_dispatch
+#      —— GitHub 自带 schedule 在这个仓库实测送达率只有约 6%，不能单独依赖它。
+#   ② 下面这条 cron 作为补充，同样只在窗口内跑。
+#   ③ 手动 workflow_dispatch 任意时间都可以，脚本自己判断是否在窗口内。
+#
+# 去重：窗口内可能被触发多次，tail_alert.py 会查本 workflow 今天是否已有成功运行，
+#       有就跳过。所以一天最多一封邮件。
 on:
   schedule:
+    # UTC 06:40 = 北京 14:40；* * * 1-5 每天只跑这一次，靠外部定时器补足
     - cron: "40 6 * * 1-5"
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read          # already_sent() 要读本 workflow 的运行记录
 concurrency:
+  # 窗口内会有多次触发，让它们并发跑、由脚本里的 already_sent() 去重；
+  # 若改成串行排队，前一条在等 14:55 时会把后面的全堵住，白等一轮。
   group: etf-tail-preview
   cancel-in-progress: false
 jobs:
@@ -39,4 +52,6 @@ jobs:
           TZ: Asia/Shanghai
           PUSHPLUS_TOKEN: ${{ secrets.ETF_PUSHPLUS_TOKEN }}
           OPENBLAS_NUM_THREADS: "1"
+          # already_sent() 用这两个环境变量查今天的运行记录
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python tail_alert.py
