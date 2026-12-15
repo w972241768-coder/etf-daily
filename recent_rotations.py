@@ -720,6 +720,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
               #   D3+P3 / 仅P3）都含低吸，彼此仍然「只差抄底一个变量」，否则
               #   曲线差异会混入低吸，读图时无法归因。唯一事实源仍是 LIVE_COMPOSITE。
               #   🔴 逐项传参铁律：LIVE_COMPOSITE 加参必须同步这里，否则日报静默退回旧口径。
+              power_dip_b=bl.LIVE_COMPOSITE["power_dip_b"],
               dip5_thr=bl.LIVE_COMPOSITE.get("dip5_thr"),
               dip5_hold=bl.LIVE_COMPOSITE.get("dip5_hold", 5),
               dip5_hard=bl.LIVE_COMPOSITE.get("dip5_hard", False),
@@ -1208,7 +1209,14 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
         except Exception:                      # noqa: BLE001
             mdd_hist = None
 
+    # Exclude the final placeholder from the moving average.
+    power_ok = None
+    if kw["power_dip_b"] and "561700" in pool and "561700" in panel:
+        prices = panel["561700"].iloc[:end_i]
+        power_ok = bool(prices.iloc[-1] > prices.rolling(60).mean().iloc[-1])
+
     return dict(
+        power_ok=power_ok,
         ok=True, q=P3_Q, days=P3_DAYS, n=P3_N,
         final=float(navs.iloc[-1]),
         total=st["total"] * 100, mdd=st["mdd"] * 100,

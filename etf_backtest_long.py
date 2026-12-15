@@ -71,6 +71,7 @@ VE_SELL = 1.06
 #   唯一事实源在此 —— 改参数只改这里，禁止在调用处硬编码数字。
 # ============================================================================
 LIVE_COMPOSITE = dict(
+    power_dip_b=True,  # 电力MA60与低吸专用B
     loss_cool=0.03,          # D3：换出时该笔亏 ≥3% ⇒
     loss_days=5,             #      空仓 5 个交易日
     roc_q=0.95,              # P3：头名 ROC60 进自身滚动 95 分位 ⇒
@@ -282,9 +283,31 @@ def value_engine_hold(panel: pd.DataFrame, code: str, dates: pd.DatetimeIndex,
     return pd.Series(out)
 
 
+POWER_ETF = "561700"
+
+
+def power_allowed(panel):
+    """电力仅在收盘价严格高于完整60日均线时可选。"""
+    close = panel[POWER_ETF]
+    return close > close.rolling(60).mean()
+
+
+def dip_b_choice(i, code, momentum, volatility, returns, allowed):
+    """只在新开低吸时筛选替代，找不到则保留原交易。"""
+    if not (momentum[code].iat[i] < 0 and volatility[code].iat[i] > 0.35):
+        return code
+    corr = returns.iloc[max(0, i - 59):i + 1].corr(min_periods=50)[code]
+    for other, value in momentum.iloc[i].sort_values(ascending=False).items():
+        if other == POWER_ETF and not allowed.iat[i]:
+            continue
+        if value > 0 and corr[other] < 0.3:
+            return other
+    return code
+
+
 def roc_head_state(panel: pd.DataFrame, pool: List[str], dates: pd.DatetimeIndex,
                    W: int = 20, n: int = 60, q: float = 0.95,
-                   min_periods: int = 250):
+                   min_periods: int = 250, power_dip_b: bool = False):
     """头名 ROC(n) 的「是否触发 / 当日分位 / 当日 ROC / 当日阈值」四件套。
 
     头名 = 当日动横 W 最高的标的；取其 n 日动量 ROC(n)，与**该序列自身的滚动扩张 q 分位**比较
@@ -300,6 +323,8 @@ def roc_head_state(panel: pd.DataFrame, pool: List[str], dates: pd.DatetimeIndex
     if not mom:
         return empty
     mom_df = pd.DataFrame(mom)
+    if power_dip_b and POWER_ETF in mom_df:
+        mom_df.loc[~power_allowed(panel), POWER_ETF] = np.nan
     # 取每行动横最大的列名（=当日头名）。
     # ⚠ 不用 mom_df.idxmax(axis=1)：pandas 对「全 NA 行」的行为已废弃警告、
     #   3.0 起直接抛 ValueError（回测前 W 行必然全 NA）。这里手写等价实现：
@@ -453,7 +478,8 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
              #   exit（不拦新进，只做防守期内提前切回 —— 用于分解「进」与「出」两侧的贡献）；
              # cb_off_force：True 且 scope=both/exit 时防守期内也立即切回轮动（绕过 min_def_days）。
              cb_off: Optional[pd.Series] = None, cb_off_scope: str = "both",
-             cb_off_force: bool = False) -> dict:
+             cb_off_force: bool = False,
+             power_dip_b: bool = False) -> dict:
     """策略B 状态机 (ROT / DEF)。value_engine=True 时防守期叠加价值引擎择时,
     不满足条件则持币 CASH —— 这会打破策略B「始终满仓」的设计, 属设计变更非缺陷。
 
@@ -534,12 +560,21 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
     # 2026-11-27：逐日低吸持仓状态 (date, code|None, day|None, hold)。
     # 日报按 asof 直接查，避免「续持日不进 trades ⇒ dip5_day 恒 None」的老 bug。
     dip5_state: List[tuple] = []
+    if power_dip_b:
+        allowed = (power_allowed(panel) if POWER_ETF in panel
+                   else pd.Series(True, index=panel.index))
+        b_prices = panel[[c for c in pool if c in panel]]
+        b_returns = b_prices.pct_change(fill_method=None)
+        b_mom = b_prices.pct_change(20, fill_method=None)
+        b_vol = b_returns.rolling(20).std() * np.sqrt(244)
     _dip_roc5 = None
     if dip5_thr is not None:
         _dip_cols = [c for c in pool if c in panel.columns]
         if _dip_cols:
             # roc5 = P_t / P_{t-5} - 1（%），与原策略「动横20」同源但看 5 日
             _dip_roc5 = (panel[_dip_cols] / panel[_dip_cols].shift(5) - 1.0) * 100.0
+            if power_dip_b and POWER_ETF in _dip_cols:
+                _dip_roc5.loc[~allowed, POWER_ETF] = np.nan
     cool_until = -1                      # 冷却到期日（含），仅 loss_cool 开启时用
     cools: List[dict] = []               # 冷却事件明细
     cool_days_n = 0
@@ -547,7 +582,7 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
     roc_hold = roc_pct = roc_val = None
     if roc_q is not None:
         roc_hold, roc_pct, roc_val, _roc_thr = roc_head_state(
-            panel, pool, dates, W, roc_n, roc_q, roc_min_periods)
+            panel, pool, dates, W, roc_n, roc_q, roc_min_periods, power_dip_b=power_dip_b)
     roc_until = -1                       # P3 空仓到期日（含），仅 roc_q 开启时用
     def_lock_code = None                 # 过热期持次名·锁定模式（def_hold="second_lock"）
     # 熔断门控（2026-11-30 研究）：对齐 dates 的布尔数组；None = 关闭。
@@ -573,9 +608,15 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
     for i in range(start_i, end_i):
         sig = (sig_list[i] if sig_list is not None
                else compute_signal(panel, pool, i, W, MA))
+        if power_dip_b and sig and not allowed.iat[i] and POWER_ETF in sig["rank"]:
+            sig = compute_signal(panel, [c for c in pool if c != POWER_ETF], i, W, MA)
         if sig is None:                        # 数据不足 -> 维持现有持仓
             ret = 0.0
-            if held != "CASH" and held in panel.columns:
+            if power_dip_b and held == "CASH" and cash_proxy in panel:
+                p0, p1 = panel[cash_proxy].iloc[i:i + 2].values
+                if pd.notna(p0) and pd.notna(p1) and p0 > 0:
+                    ret = p1 / p0 - 1
+            elif held != "CASH" and held in panel.columns:
                 p0, p1 = panel[held].iloc[i], panel[held].iloc[i + 1]
                 if not pd.isna(p0) and not pd.isna(p1) and p0 != 0:
                     ret = p1 / p0 - 1.0
@@ -1071,10 +1112,13 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                           if pd.notna(_row[c]) and float(_row[c]) <= dip5_thr])
                 if _cand:
                     _c = min(_cand, key=lambda x: _row[x])
-                    dip5_code = _c
+                    dip5_code = (dip_b_choice(i, _c, b_mom, b_vol, b_returns, allowed)
+                                 if power_dip_b else _c)
                     dip5_entry_i = i
-                    target = _c
+                    target = dip5_code
                     reason = f"空仓期低吸(roc5 {float(_row[_c]):+.1f}%)"
+                    if target != _c:
+                        reason += f" 低吸专用B {_c}→{target}"
             elif dip5_code is not None and (target == "CASH" or dip5_hard):
                 target = dip5_code
                 reason = ((reason + " | ") if reason else "") \

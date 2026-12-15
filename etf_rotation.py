@@ -493,7 +493,7 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
                 _n_p3days = len(p3["navs"]) - 1
             except Exception:                  # noqa: BLE001
                 _n_p3days = None
-            rows.append(("D3+P3+抄底+低吸", p3.get("hold_name"), p3.get("hold") == "CASH",
+            rows.append(("D3+P3+抄底+电力MA60+低吸B", p3.get("hold_name"), p3.get("hold") == "CASH",
                          dict(final=p3.get("final"), mdd=p3.get("mdd"),
                               calmar=p3.get("calmar"), total=p3.get("total"),
                               ann=_ann_pct(p3.get("total"), _n_p3days)), True))
@@ -701,7 +701,7 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
 </tr></thead><tbody>{body}</tbody></table></div>
 {_wr_html}
 <div class="cbsn">{concl}
-<span class="dimtxt">　<b>默认口径＝第一行 D3+P3+抄底+低吸</b>：D3＝换出时亏≥3% 空仓 5 日；P3＝头名 ROC60 进自身历史 95 分位空仓 20 日；{(f"<b>空仓期均自动转持 {CASH_PROXY} 国债ETF</b>（2026-11-01 起，不再是现金 0 收益）；") if CASH_PROXY else ""}
+<span class="dimtxt">　<b>默认口径＝第一行 D3+P3+抄底+电力MA60+低吸B</b>：D3＝换出时亏≥3% 空仓 5 日；P3＝头名 ROC60 进自身历史 95 分位空仓 20 日；{(f"<b>空仓期均自动转持 {CASH_PROXY} 国债ETF</b>（2026-11-01 起，不再是现金 0 收益）；") if CASH_PROXY else ""}
 抄底＝主选池动横20 全为负时换持末位{("、同标的 " + str(bl.LIVE_COMPOSITE["weak_cd"]) + " 日内不重复") if bl.LIVE_COMPOSITE.get("weak_cd", 0) else ""}（池内少于 {bl.LIVE_COMPOSITE.get("weak_min_pool", 0)} 只不做{(("、末位 60 日下行波动率须 ≤" + str(int(bl.LIVE_COMPOSITE.get("weak_max_vol") or 0)) + "%") if bl.LIVE_COMPOSITE.get("weak_max_vol", 0) else "")}）。
 {(f"低吸＝<b>空仓期补仓</b>（阈值 {bl.LIVE_COMPOSITE.get('dip5_thr'):.0f}% / 持 {int(bl.LIVE_COMPOSITE.get('dip5_hold', 5))} 日 / 独立止损 {bl.LIVE_COMPOSITE.get('dip5_stop_pct', 0)*100:.0f}%，详见下方 ② 卡片）；") if bl.LIVE_COMPOSITE.get("dip5_thr") is not None else ""}
 <b>优先级：D3/P3 冷却 &gt; 抄底 &gt; 低吸 &gt; 轮动</b>——抄底持仓期不是空仓，低吸自动不触发，两者不会抢同一笔仓位。
@@ -933,7 +933,8 @@ def _p3_card_html(p3, recent, cost):
                 _dip_block = f"""<div class="d3state">{_dstat}</div>
   <div class="d3rule" style="margin-top:6px">
   <b>空仓期低吸</b>（第四条规则，2026-11-26 接入）：轮动本来就要空仓、且<b>当前已空仓</b>时，
-  若主选池任一只 5 日跌幅 ≤ <b>{_dthr:.0f}%</b>，则买入<b>跌最惨那只</b>、持 <b>{_dhold}</b> 个交易日后回国债。
+  若主选池任一只 5 日跌幅 ≤ <b>{_dthr:.0f}%</b>，则先选跌幅最大的标的，按<b>低吸专用B</b>确定持仓，持 <b>{_dhold}</b> 个交易日后回国债。
+  <br>候选20日动量为负且20日年化波动率高于35%时，在合格轮动池中选择与它近60日收益相关性低于0.3、20日动量为正且最高的标的。找不到时保留原候选。<br>
   {_dstop_txt}：相对建仓价、不占 D3 冷却、防守期也生效；基线回场可提前释放。<br>
   <span class="dimtxt">优先级 <b>D3/P3 冷却 &gt; 抄底 &gt; 低吸 &gt; 轮动</b>；{_dperf}。
   实盘：尾盘或 T+1 开盘成交，赶不上就放弃本笔（次日收盘买不如不做）。</span></div>"""
@@ -943,7 +944,7 @@ def _p3_card_html(p3, recent, cost):
         return f"""<style>{_D3_CSS}</style>
 <div class="d3card p3">
   <div class="d3hd">
-    <span class="d3tag">D3 + P3 + 抄底 + 低吸 · 默认口径</span>
+    <span class="d3tag">D3 + P3 + 抄底 + 电力MA60 + 低吸B · 默认口径</span>
     <span class="d3off">当前<b>默认执行组合</b> —— 今日操作与年度主柱均按此给出；下表按本口径回测（含换仓成本）</span>
   </div>
   <details class="d3rd"><summary>规则定义（D3 / P3 / 抄底）</summary>
@@ -970,7 +971,7 @@ def _p3_card_html(p3, recent, cost):
     <th class="num">净值</th><th class="num">区间收益</th>
     <th class="num" title="区间总收益按 244 个交易日/年折算的几何平均年收益，与「净值」同一口径">平均年收益</th>
     <th class="num">最大回撤</th><th class="num">夏普</th><th class="num">Calmar</th></tr></thead><tbody>
-    <tr class="hi"><td><b>D3+P3+抄底+低吸（现行口径）</b></td>
+    <tr class="hi"><td><b>D3+P3+抄底+电力MA60+低吸B（现行口径）</b></td>
       <td class="num">{p3['final']:.4f}</td>
       <td class="num" style="color:{col(p3['total'])}">{p3['total']:+.2f}%</td>
       {_ann_cell}
@@ -1011,7 +1012,7 @@ def _p3_card_html(p3, recent, cost):
   <div class="d3sw">{act}</div>
   {_dip_block}
   <div class="d3foot">数据与本节同源：同一次回测、同基点、同双边成本 {cost*100:.2f}%（单边万1），
-  相对<b>基础策略</b>只多打开「亏≥3% 空仓 5 日」+「头名 ROC60 进 95 分位空仓 20 日」+ 抄底 + 低吸。回测口径，非实盘成交。<br>
+  相对<b>基础策略</b>增加电力MA60、低吸专用B及「亏≥3% 空仓 5 日」+「头名 ROC60 进 95 分位空仓 20 日」+ 抄底 + 低吸。回测口径，非实盘成交。<br>
   信号实测：ROC60 触发后头名未来 20 日中位 <b>−4.11%</b>、胜率仅 <b>37%</b>（动量透支）。
   <span class="dimtxt">口径已内置于引擎（etf_backtest_long.LIVE_COMPOSITE），
   改规则只改那一处。</span></div>
@@ -1075,7 +1076,7 @@ def _d3_card_html(d3, recent, cost):
   <div class="d3hd">
     <span class="d3tag">D3 单笔止损 · 参照</span>
     <span class="d3off">当前<b>参照组合</b> —— 非默认口径。下表两条线<b>同为「基础策略」</b>，只差 D3 一个变量，
-    因此「差（D3 − 现方案）」可<b>单独归因于 D3</b>；现行默认口径是 D3+P3+抄底+低吸（见上方 ① 表第一行），不是这里的任何一条。</span>
+    因此「差（D3 − 现方案）」可<b>单独归因于 D3</b>；现行默认口径是 D3+P3+抄底+电力MA60+低吸B（见上方 ① 表第一行），不是这里的任何一条。</span>
   </div>
   <details class="d3rd"><summary>规则定义（D3）</summary>
   <div class="d3rule">规则：轮动期内，任一笔在<b>换出时</b>相对建仓价亏损 ≥{d3['thr']*100:.0f}%，
@@ -1495,7 +1496,7 @@ ZOOM_DAYS = 62            # 「近 2 个月」放大窗口（自然日）
 CURVE_SERIES = [
     ("nv",  "策略净值（规则复算）",  CLR_STRAT, 2.4),
     ("dp",  "D3+P3（不含抄底）",     CLR_D3, 1.9),
-    ("p3",  "D3+P3+抄底+低吸（默认口径）", CLR_P3, 1.9),
+    ("p3",  "D3+P3+抄底+电力MA60+低吸B（默认口径）", CLR_P3, 1.9),
     ("sh",  "上证指数",              CLR_BENCH_SH, 1.4),
     ("ndx", "纳斯达克综合指数",      CLR_BENCH_NDX, 1.4),
 ]
@@ -2103,7 +2104,7 @@ def _curve_block(curve):
                "<b>不含抄底模块</b>），与主口径只差「抄底」一个变量 —— "
                "两条线的差距就是抄底的实际贡献") \
         if "dp" in pct else ""
-    p3_note = ("；<b style=\"color:#c2185b\">D3+P3+抄底+低吸</b>是<b>当前的默认执行组合</b>"
+    p3_note = ("；<b style=\"color:#c2185b\">D3+P3+抄底+电力MA60+低吸B</b>是<b>当前的默认执行组合</b>"
                "（在 D3+P3 之上再叠加「主选池动横20 全为负时换持末位」与「空仓期低吸」），"
                "与 ② 里的卡片同源") \
         if "p3" in pct else ""
@@ -3659,7 +3660,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                 _thr_txt = (f"roc5 ≤ {_dip_thr:.0f}%" if isinstance(_dip_thr, (int, float))
                             else "池内急跌")
                 final_note = (f"依据：主口径处于空仓期，且主选池有标的 <b>{_thr_txt}</b> → "
-                              f"低吸买入最弱标的、持 {int(_dip_hold_n) if isinstance(_dip_hold_n, (int, float)) else 5} "
+                              f"按低吸专用B确定标的、持 {int(_dip_hold_n) if isinstance(_dip_hold_n, (int, float)) else 5} "
                               f"个交易日{_dn}（非轮动头名，到期回国债）")
         else:
             final_note = (f"主口径调整为 <b>{_ph} {html.escape(_ph_nm)}</b>")
@@ -5500,6 +5501,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
 <div class="split2">
 <div class="s2l">
 <div class="pcard">
+<div class="sub"><b>电力MA60＋低吸专用B</b>　561700 收盘价须高于60日均线才可入选。今日{ {True:"符合",False:"已过滤",None:"资格未核实"}.get(_p3v.get("power_ok")) }。阶梯沿用今日资格。</div>
 <h2 class="sph2">① 今日排名 · 主选池<span class="sphs">（按 动横{window} 降序）</span></h2>
 {_saferow_html}
 <div class="rtblwrap2">
@@ -6056,6 +6058,18 @@ def main():
             recent = dict(error=f"复算异常（{type(e).__name__}: {e}）", n=a.recent_n)
             info.append(f"[RECENT] 近期换仓复盘失败: {e}")
 
+    # 历史引擎始终保留完整轮动池，仅对今天排名应用今日资格。
+    power_ok = ((recent or {}).get("p3") or {}).get("power_ok")
+    if power_ok is False:
+        ranked = [r for r in ranked if r.code != "561700"]
+        if not ranked:
+            raise SystemExit("电力MA60过滤后无有效轮动标的")
+        snap_main = ranked + defs
+        head1, head2 = ranked[0], (ranked[1] if len(ranked) > 1 else None)
+        lead = (head1.momentum[W] - head2.momentum[W]) if head2 else float("nan")
+        overheated = (head1.dev > a.overheat_dev) or (lead > a.overheat_lead)
+        cols, steps, swap_days, tie_days = core.analyze_ladder(ranked, W, a.sticky_lead)
+
     # ---- 年度表现：策略近 6 年每年收益，取自「② 近期换仓复盘」同一次长历史回测 ----
     yearly = None
     if recent and not recent.get("error"):
@@ -6263,6 +6277,7 @@ def main():
             #   同时落盘 hold_default_ok=False，让 notify 知道这不是主口径结论，
             #   推送时显式标注「主口径计算失败」。原先没有任何标记，notify 拿
             #   基础头名当 D3+P3 结论推出去，等于给了一个假信号。
+            strategy="power_ma60_dip_b", power_ok=_p3.get("power_ok"),
             hold_default=(_p3.get("hold") if _p3.get("ok") else None) or head1.code,
             hold_default_name=(_p3.get("hold_name") if _p3.get("ok") else None)
             or head1.name,
