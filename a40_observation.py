@@ -1,13 +1,40 @@
 """Persist A40 comparison and first verified close for each observation date."""
+import hashlib
 import json
 import math
 import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from urllib.request import urlopen
 
 RESEARCH_CUTOFF = "2026-12-16"
 VERSION = "power_ma60_dip_b+a40-v1"
+BASELINE_COMMIT = "980bade6c5e68a6c695ccd05a24035f451d7e1a6"
+BASELINE_BLOB = "fef86a498ecf85c4b371465e04e3e6df7e4d7f6a"
+
+
+def run_regressions():
+    """Run offline tests and compare both engines on the same committed CSV."""
+    repo = Path(__file__).resolve().parent
+    with TemporaryDirectory() as directory:
+        baseline_file = Path(directory) / "production_engine.py"
+        url = ("https://raw.githubusercontent.com/w972241768-coder/etf-daily/"
+               f"{BASELINE_COMMIT}/etf_backtest_long.py")
+        with urlopen(url, timeout=15) as response:
+            source = response.read(256_000)
+        blob = f"blob {len(source)}\0".encode() + source
+        if hashlib.sha1(blob).hexdigest() != BASELINE_BLOB:
+            raise ValueError("历史正式引擎文件与锁定提交不符")
+        baseline_file.write_bytes(source)
+        env = dict(os.environ, ETF_REGRESSION_BASELINE=str(baseline_file),
+                   ETF_REGRESSION_PRICES=str(repo / "tdx_adj_long_2019_2026.csv"))
+        # A40 tests are isolated from report generation and notification delivery.
+        subprocess.run([sys.executable, "-m", "unittest", "-v",
+                        "test_power_dip_b", "test_switch_open", "test_a40_observation"],
+                       cwd=repo, env=env, timeout=120, check=True)
 
 
 def _atomic_json(path, record, *, first_only=False):
