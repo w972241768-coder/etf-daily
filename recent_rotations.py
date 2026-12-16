@@ -188,7 +188,8 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                         min_def_days: int = 5, value_engine: bool = True,
                         bench: str = BENCH_CODE, live_df=None,
                         mine_since: Optional[str] = None,
-                        mine_capital: Optional[float] = None) -> Dict:
+                        mine_capital: Optional[float] = None,
+                        a40_output=None) -> Dict:
     """复算最近 N 次建议换仓的盈亏。
 
     pool / defensive / 规则参数由调用方（etf_rotation）传入，保证与当日报告同源。
@@ -393,7 +394,8 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                             value_engine=value_engine, asof=asof, base_navs=navs,
                             base_trades=trades, d3_navs=d3["navs"], n_rows=n,
                             hist_end=(str(hist_end.date()) if hasattr(hist_end, "date")
-                                      else hist_end))
+                                      else hist_end),
+                            a40_output=a40_output if str(panel.index[-1].date()) == asof else None)
         except Exception as e:                 # noqa: BLE001
             p3 = dict(error=f"{type(e).__name__}: {e}")
 
@@ -698,7 +700,7 @@ def _win_stats(r, navs) -> Dict:
 def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_dev,
                enter_lead, exit_dev, exit_lead, min_def_days, cost, W, MA,
                value_engine, asof, base_navs, base_trades, d3_navs,
-               n_rows: int = 3, hist_end=None, slip: float = 0.0) -> Dict:
+               n_rows: int = 3, hist_end=None, slip: float = 0.0, a40_output=None) -> Dict:
     """「D3 + P3 止盈」叠加组合的影子回测（2026-10-25 用户拍板的现行组合）。
 
     主口径 = 两条**互相独立**的规则叠加（目标持仓优先级 D3 > P3）：
@@ -730,7 +732,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
               #   「主胶囊持 A、低吸胶囊持 B」的矛盾。故禁止虚拟行新开仓。
               dip5_no_new_on_last=True)
     # 主口径：D3 + P3 叠加 + 抄底模块（抄底参数同样来自 LIVE_COMPOSITE，唯一事实源）
-    r = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
+    live_kw = dict(
                     loss_cool=D3_THR, loss_days=D3_DAYS,
                     roc_q=P3_Q, roc_days=P3_DAYS, roc_n=P3_N,
                     roc_min_periods=P3_MINP,
@@ -752,6 +754,16 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
                     # 空仓期持国债（2026-11-01 接入）：已并入上面的 kw，此处不再重复传，
                     #   否则 Python 会因重复关键字参数报 TypeError。
                     **kw)
+    r = bl.backtest(panel, dates, start_i, end_i, pool, defensive, **live_kw)
+    if a40_output is not None:
+        try:
+            from a40_observation import write_comparison
+            candidate = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
+                                    a40_shadow=True, **live_kw)
+            write_comparison(a40_output, asof, panel.iloc[:end_i], r, candidate,
+                             live_kw, pool, defensive)
+        except Exception as exc:
+            print(f"::warning::A40 观察记录失败: {type(exc).__name__}: {exc}", file=sys.stderr)
     navs = r["navs"]
     st = bl.stats(navs)
     # 参照：仅 P3（不挂 D3）
@@ -1217,6 +1229,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
 
     return dict(
         power_ok=power_ok,
+        decision=r["decisions"].get(asof),
         ok=True, q=P3_Q, days=P3_DAYS, n=P3_N,
         final=float(navs.iloc[-1]),
         total=st["total"] * 100, mdd=st["mdd"] * 100,

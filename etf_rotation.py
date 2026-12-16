@@ -631,7 +631,7 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
             elif p3.get("dip5_active"):
                 _src_kind = "低吸"
             elif overheated:
-                _src_kind = "过热切防守"
+                _src_kind = "过热防守"
             elif p3.get("prev_hold") and p3.get("prev_hold") == _h_p3 \
                     and _h_p3 != p3.get("base_hold"):
                 # 目标=昨日持仓 且 与基础轮动头名不同 ⇒ 粘性带内保留
@@ -650,7 +650,8 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
             #   「未触发过热熔断，持仓已一致 · 无交易」，与「→ 无需动作」完全同义。
             #   把「正常轮动」并进括号，孤儿行整段删除。
             if pill_cls == "ok":
-                _mode = "防守期" if overheated else "正常轮动"
+                _mode = ("防守期" if overheated else
+                         ("正常轮动" if p3.get("decision") else "组合状态待核实"))
                 pill += (f'<span class="pillcal">（{_mode} · Calmar '
                          f'<b>{_cal:.2f}</b>）</span>')
             # 2026-11-26（用户反馈「很乱」）：换仓/空仓日主句本来就长，
@@ -3161,6 +3162,10 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                 watch=(), info_watch=(), freshness=(False, ""), live=(False, ""),
                 recent=None, adj_note="", yearly=None, idx=None, ve_curve=None,
                 ve_track=None, ve2_curve=None, vol_map=None, synth_ref=None):
+    primary = ((recent or {}).get("p3") or {}).get("decision") or {}
+    primary_target = primary.get("target")
+    defense_active = primary.get("state") == "DEF"
+    heat_trigger = primary.get("heat_trigger", overheated)
     cells = [s.momentum for s in snap]
     vmax = max((abs(v) for m in cells for v in m.values() if v == v), default=1.0)
 
@@ -3279,12 +3284,11 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
             continue
         # ⚠️ 只有真进入防守期（头名过热熔断）才在防守行上打"应该持有/应该持币"标记,
         #    否则正常轮动时该行只作参考, 避免用户误以为要卖出手上的头名。
-        if overheated:
-            _mark = (f'<span class="tag defhot">{def_now_txt} {r.code}</span>'
-                     if ve_ok else
-                     f'<span class="tag defcash">现在应该持币（不买 {r.code}）</span>')
+        if defense_active:
+            _mark = ('<span class="tag defhot">正式防守持仓</span>' if primary_target == r.code
+                     else '<span class="dim2">防守期 · 见正式目标持仓</span>')
         else:
-            _mark = '<span class="dim2">正常轮动中 · 本轮无需关注</span>'
+            _mark = '<span class="dim2">防守参考</span>'
         # 指数口径徽标：把「基金 MA200 偏离」与「跟踪指数 MA200 偏离」并排展示。
         # ⚠️ 2026-10-20 排版改造：徽标原是塞进「名称」单元格里的 nowrap 内联块（宽 347px），
         #    它把名称列顶到 359px、整表 697px，导致右侧排名卡出现横向滚动条。
@@ -3585,14 +3589,14 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
         except Exception:                              # noqa: BLE001
             _prev_held = None
     # def_code / def_nm / ve_state / ve_ok / def_now_txt 已在上方（排名表前）算好，此处直接复用。
-    if overheated:
+    if defense_active or (not primary and overheated):
         if ve_state == "数据不足":
             final_code, final_nm = "CASH", CASH_LABEL
-            final_note = ("头名已触发过热熔断，但防守位 200 日线数据不足，"
+            final_note = ("当前处于防守期，防守位 200 日线数据不足，"
                           "价值引擎无法判定 → 持币")
         elif ve_ok:
             final_code, final_nm = def_code, def_nm
-            final_note = (f"头名已触发过热熔断（乖离 {head1.dev:+.2f}% 或 领先 {lead:+.2f}pp 触线）；"
+            final_note = (f"当前处于防守期；"
                           f"价值引擎对防守位判定为「{ve_state}」"
                           f"（偏离 MA200 {ve_ratio:+.2f}%）→ 建议切到防守位")
         else:
@@ -3666,8 +3670,6 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
             final_note = (f"主口径调整为 <b>{_ph} {html.escape(_ph_nm)}</b>")
         final_code, final_nm = _ph, _ph_nm
 
-    _g1 = "✓" if head1.dev < 9.0 else "✗"
-    _g2 = "✓" if lead < 10.0 else "✗"
 
     # ---- 指数口径条带（跨 4 列独占一行，跟在「防守位」行下面，就地可见不用往下翻）----
     # 用户 2026-10-19 要求：基金口径与「跟踪指数」口径的 MA200 偏离各是多少、差多少。
@@ -3931,7 +3933,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
     else:
         _act_txt = "<b>无需动作</b>"
         _tag = "<span class='tag rot'>今日建议持仓</span>"
-        _why_txt = ("防守期内" if overheated else "未触发过热熔断") + \
+        _why_txt = ("防守期内" if defense_active else "当前组合持仓") + \
                    "，持仓已一致 · 无交易"
 
     # ---- 「极端波动」提示（2026-11-03 用户拍板）----
@@ -3973,15 +3975,13 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
     #   不再进折叠框、也不再并进主表（原来为了让它可见，被迫把整个折叠框设成 open，
     #   结果把 512040 那 4 行平时用不上的数据一起顶上首屏）。
     # ---- 防守位行：只有真进入防守期（过热熔断）才给出"应该持有/应该持币"的强指令 ----
-    if overheated:
-        if ve_ok:
+    if defense_active:
+        if final_code == def_code:
             _act = f"<b class='good'>现在应该继续持有</b>"
-            _why = (f"头名仍处过热熔断中，尚未满足切回三条件；价值引擎判定「{ve_state}」"
-                    f"（偏离 MA200 {ve_ratio:+.2f}%，未涨破 +6% 卖出线）→ 持有防守位")
+            _why = ("正式策略处于防守期，目标为防守 ETF" )
         else:
-            _act = f"<b class='warn'>现在应该持币</b>"
-            _why = (f"头名仍处过热熔断中；价值引擎判定「{ve_state}」"
-                    f"（偏离 MA200 {ve_ratio:+.2f}%，已涨破 +6% 卖出线）→ <b>不买入</b>防守位")
+            _act = "<b>以正式目标持仓为准</b>"
+            _why = f"正式状态处于防守期，当前目标 {html.escape(str(final_code))}"
         guide_rows.append(
             f"<tr class='defhot defmain'><td class='mono'>{def_code}</td>"
             f"<td class='nm2'>{html.escape(def_nm)} "
@@ -3989,7 +3989,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
             f"<td>{_act}</td><td class='rs'>{_why}</td></tr>")
         if _grow:
             guide_rows.append(_grow)
-        if not ve_ok:
+        if final_code == "CASH":
             guide_rows.append(
                 f"<tr class='defhot'><td class='mono'>CASH</td>"
                 f"<td class='nm2'>持币（空仓） <span class='tag def'>防守期</span></td>"
@@ -4009,7 +4009,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
             f"届时按下方「防守位操作指南」执行</td></tr>")
         if _grow:
             _def_fold.append(_grow)
-    if overheated and ve_ok:
+    if defense_active and final_code == def_code:
         # 防守期但价值引擎允许持有 → 若当前是持币状态, 需要建仓防守位
         guide_rows.append(
             f"<tr class='defhot'><td class='mono'>CASH</td>"
@@ -4053,7 +4053,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
     # ★ 2026-10-29（用户审阅指出）：抄底日这段文字是第 4 遍重复
     #   （胶囊一遍、抄底状态条一遍、操作表首行依据一遍、这里再一遍），
     #   手机首屏被同一件事刷满 → 抄底持仓期整段不输出。
-    _guide_normal = (((not overheated) and final_code == eff0 and final_nm == eff0_nm)
+    _guide_normal = (((not defense_active) and final_code == eff0 and final_nm == eff0_nm)
                      or _weak_active)
     if _guide_normal:
         guide_note = ""
@@ -4062,13 +4062,10 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
         #   这里不再重复「今日建议持仓 = CASH … → 今日空仓」（同一件事说两遍）。
         #   只留一句灰字：为什么空仓 + 要不要管防守位。
         #   原「ℹ️ 头名未过热…下方操作指南已列出备用」占整整两行，是常驻解释 ⇒ 压成括号短语。
-        guide_note = (f"<span class='dimtxt'>{final_note}"
-                      f"<span style='color:#c8ced6;margin:0 6px'>｜</span>"
-                      f"头名未过热，本轮无需关注防守位"
-                      f"（仅过热熔断时启用，可在下方展开）</span>")
+        guide_note = f"<span class='dimtxt'>{final_note} · 以正式目标持仓为准</span>"
     else:
         guide_note = f"今日建议持仓 = <b>{final_code} {html.escape(final_nm)}</b>。{final_note}。"
-        if not overheated:
+        if not defense_active:
             if _weak_active:
                 # ★ 2026-10-28：抄底时手里是**末位**，不是「排名第一」——
                 #   旧文案在这里直接说错话（用户截图里就撞上了）。
@@ -4076,9 +4073,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                                "你现在持有的是<b>抄底选出的末位标的</b>（不是头名），"
                                "本轮无需关注防守位（仅过热熔断时启用）。</span>")
             else:
-                guide_note += ("<span class='dimtxt'><br>ℹ️ 头名未过热，"
-                               "你现在持有的是排名第一的轮动 ETF，"
-                               "本轮无需关注防守位（仅过热熔断时启用）。</span>")
+                guide_note += "<span class='dimtxt'><br>正式目标持仓如上。</span>"
 
     # ---- 防守位操作指南（规则常驻报告，不必记；强度随是否进入防守期切换）----
     if ve_state == "数据不足":
@@ -4156,15 +4151,16 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
       {_verdict}
     </div>
   </div>"""
-    if overheated:
-        head_act = (f'<div class="dghdr on">🔥 现在处于<b>防守期</b>：头名已触发过热熔断 '
-                    f'（乖离 {head1.dev:+.2f}% / 领先 {lead:+.2f}pp，触线 '
-                    f'{overheat_dev:.0f}% / {overheat_lead:.0f}pp）。'
-                    f'请按下面第 ①–③ 步执行。</div>')
+    if defense_active:
+        head_act = (f'<div class="dghdr on">现在处于<b>防守期</b> '
+                    f'（起于 {primary.get("defense_since")}，'
+                    f'已历 {primary.get("defense_days")} 个后续交易日）。'
+                    f'正式目标 <b>{html.escape(str(final_code))}</b>。</div>')
         dcls, dstate_cls = "dcard on", ("hold" if ve_ok else "cash")
     else:
-        head_act = ('<div class="dghdr off">😌 现在<b>不在防守期</b>：'
-                    '你持有的是排名第一的轮动 ETF，<b>无需任何防守位操作</b>。'
+        state_label = "不在防守期" if primary else "正式防守状态待核实"
+        head_act = (f'<div class="dghdr off"><b>{state_label}</b>。'
+                    '请以正式目标持仓为准。'
                     '以下规则仅作备用，进入防守期时照做即可。</div>')
         dcls, dstate_cls = "dcard off", "idle"
     def_guide_card = f"""
@@ -4195,12 +4191,11 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
   </table>
   <div class="dgnote">
     <b>切回轮动的三个条件（同时满足才换回头名，与价值引擎独立判断）</b>：
-    ① 头名乖离 &lt; 9%（当前 {head1.dev:+.2f}% {_g1}）　
-    ② 头名领先 &lt; 10pp（当前 {lead:+.2f}pp {_g2}）　
-    ③ 已防守满 5 个交易日（需自行确认）。<br>
-    <b>当前是否已触发过热熔断</b>：乖离 {head1.dev:+.2f}%（线 {overheat_dev:.0f}%）
-    或 领先 {lead:+.2f}pp（线 {overheat_lead:.0f}pp）→
-    {'<b class="warn">已触发 → 防守位生效</b>' if overheated else '<b class="good">未触发 → 防守位不启用</b>'}。
+    ① 有效头名乖离 &lt; 9%（当前 {primary.get("dev", head1.dev):+.2f}%）　
+    ② 原始头名领先 &lt; 10pp（当前 {primary.get("lead", lead):+.2f}pp）　
+    ③ 自进入防守起满 5 个交易日。<br>
+    <b>当日过热条件</b>：{'满足' if heat_trigger else '未满足'}。
+    <b>正式防守状态</b>：{'持续防守' if defense_active else ('轮动' if primary else '待核实')}。
   </div>
 </div>
 {_ve_curve_block(ve_curve)}
@@ -4627,10 +4622,9 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                    f'{html.escape(head1.name)}（动横{window} {head1.momentum[window]:+.2f}%）'
                    f'暂不触发调仓</span>')
         _saferow_html = '<div class="saferow lock">' + "".join(_sr) + "</div>"
-    elif overheated:
-        _sr.append(f'<span class="sr-t">🔥 头名已过热熔断</span>')
-        _sr.append(f'<span>乖离 <b>{head1.dev:+.2f}%</b> 或 领先 <b>{lead:+.2f}pp</b> 触线 → '
-                   f'<b>今日切防守/持币</b>（见上方今日操作）</span>')
+    elif defense_active:
+        _sr.append(f'<span class="sr-t">正式策略处于防守期</span>')
+        _sr.append(f'<span>正式目标 <b>{html.escape(str(final_code))}</b></span>')
         _saferow_html = '<div class="saferow hot">' + "".join(_sr) + "</div>"
     else:
         _sr.append(f'<span class="sr-t">🥇 {html.escape(head1.code)} '
@@ -4672,7 +4666,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
     #   ② 上面绿色胶囊已说「今日持 X → 无需动作」，下面那张只剩 1 行的表 100% 重复。
     # 故：无需动作日 → 不出 SOP、不出表格，只留胶囊 + 一行「依据」副标题；
     #     真换仓日 → SOP 升格为表格正上方的琥珀色高亮条（平时隐身、用时跳出）。
-    _plain_hold = (not _need_switch) and (not overheated)
+    _plain_hold = (not _need_switch) and (not defense_active)
     _sop_bar = ""
     if _need_switch:
         if final_code == "CASH":
@@ -5479,7 +5473,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
   <h2 class="gh2">🎯 今日操作<span class="gtip">按你当前持仓对号入座</span></h2>
   <span class="gdate">锚定日 <b>{pivot}</b> ｜ 数字随盘中波动，以<b>收盘价</b>为准</span>
 </div>
-{_combo_summary_html(recent, _guide_sub, overheated)}
+{_combo_summary_html(recent, _guide_sub, defense_active)}
 {_vol_warn_html}
 {('<div class="note" style="margin-bottom:8px">' + guide_note + '</div>') if guide_note else ''}
 {_sop_bar}
@@ -5827,14 +5821,29 @@ def main():
                     help="（已废弃，保留兼容）默认即在线模式，自动支持盘中实时；"
                          "失败自动回退本地离线数据，不会中断")
     ap.add_argument("--feishu", action="store_true", help="额外投递飞书单聊")
+    ap.add_argument("--a40-output", default=None,
+                    help="收盘时另存 A40 对比及前瞻记录的目录")
     ap.add_argument("--state-out", default=None,
                     help="同时输出状态快照 JSON（供「仅换仓/触发日提醒」比对用）")
     a = ap.parse_args()
+    # 现有手动刷新工作流提交 docs/。A40 单独存放，正式日报及通知不读取该目录。
+    if (os.getenv("GITHUB_ACTIONS") == "true"
+            and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and os.path.normpath(a.state_out or "") == os.path.join("docs", "state.json")):
+        if a.a40_output is None:
+            a.a40_output = os.path.join("docs", "research", "a40")
+        try:
+            from a40_observation import run_regressions
+            run_regressions()
+        except Exception as exc:
+            print(f"::warning::A40 回归检查失败，本次暂停影子记录: {exc}", file=sys.stderr)
+            a.a40_output = None
 
     pool_path = a.pool or (DEFAULT_POOL if os.path.exists(DEFAULT_POOL) else None)
     info = []
     info_by_code = {}
     live_on, live_txt, live_err = False, "", ""
+    complete_close = None
     adj_note = ("数据为通达信本地 vipdoc 不复权价；ETF 分红日会有约 0.6~0.8pp 的假跳空，"
                 "拆分日（如 588170 于 2026-07-06 每 1 拆 3）更会产生高达 90+pp 的虚假动横跳变 —— "
                 "⚠ 请恢复联网后用在线前复权数据重跑。")
@@ -5890,6 +5899,11 @@ def main():
                             f"。⚠ <b>价格为盘中快照、非收盘价</b>，动横与信号会随盘中波动；"
                             f"收盘后请再跑一次以收盘价复算。")
                     else:
+                        quote_day = pd.Timestamp(res["lastdate"])
+                        quotes = df.loc[pd.to_datetime(df["date"]) == quote_day]
+                        closes = set(quotes.loc[np.isfinite(quotes["close"]) & (quotes["close"] > 0), "code"])
+                        if set(c for c, _, _ in pool) <= closes:
+                            complete_close = str(res["lastdate"])[:10]
                         live_txt = (
                             f"✓ <b>在线前复权数据</b>　数据源 <b>{source}</b>"
                             f"　｜　数据截至 <b>{res['lastdate']}</b>（已收盘/非交易时段）"
@@ -6053,7 +6067,10 @@ def main():
                 W=W, MA=W, sticky=a.sticky_lead,
                 enter_dev=a.overheat_dev, enter_lead=a.overheat_lead,
                 value_engine=True, live_df=_live,
-                mine_since=_m_since, mine_capital=_m_cap)
+                mine_since=_m_since, mine_capital=_m_cap,
+                a40_output=(a.a40_output if complete_close == str(pivot)
+                            == datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+                            and not a.date else None))
         except Exception as e:                 # noqa: BLE001
             recent = dict(error=f"复算异常（{type(e).__name__}: {e}）", n=a.recent_n)
             info.append(f"[RECENT] 近期换仓复盘失败: {e}")
@@ -6285,6 +6302,11 @@ def main():
             hold_base=head1.code,
             hold_base_name=head1.name,
             overheat=bool(overheated),
+            heat_trigger=(_p3.get("decision") or {}).get("heat_trigger"),
+            defense_active=(_p3["decision"]["state"] == "DEF") if _p3.get("decision") else None,
+            defense_since=(_p3.get("decision") or {}).get("defense_since"),
+            defense_days=(_p3.get("decision") or {}).get("defense_days"),
+            effective_head=(_p3.get("decision") or {}).get("effective_head"),
             p3_active=bool(_p3.get("active")),
             p3_remain=_p3.get("remain"),
             p3_back=_p3.get("back"),

@@ -5,7 +5,7 @@
  "cash_reason": null,
  "cash_src": null,
  "cash_until": null,
- "def_buy_pct": -3.0,
+ "def_buy_pct": -3,
  "def_code": "512040",
  "def_dev": 2.029857158199966,
  "dip5_active": false,
@@ -14,7 +14,7 @@
  "dip5_last": "518880",
  "dip5_n": 35,
  "dip5_stop_pct": 0.03,
- "dip5_thr": -6.0,
+ "dip5_thr": -6,
  "gen": "2026-12-16 15:54",
  "hold_base": "588170",
  "hold_base_name": "科创半导体ETF华夏",
@@ -34,7 +34,12 @@
  "ve2_holding": false,
  "ve2_zone": "mid",
  "weak_active": false,
- "weak_max_vol": 45.0,
+ "weak_max_vol": 45,
  "weak_n": 17,
- "weak_skip_n": 6
+ "weak_skip_n": 6,
+ "heat_trigger": false,
+ "defense_active": true,
+ "defense_since": "2026-11-27",
+ "defense_days": 13,
+ "effective_head": "588170"
 }

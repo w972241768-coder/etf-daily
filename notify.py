@@ -92,9 +92,11 @@ def diff_events(old, new):
                    [f"{_fmt_hold(old.get('hold_default'), old.get('hold_default_name'), _cp)}"
                     f" → {_fmt_hold(new.get('hold_default'), new.get('hold_default_name'), _cp)}"]))
 
-    # ② 过热熔断状态翻转
-    if bool(old.get("overheat")) != bool(new.get("overheat")):
-        ev.append(("过热熔断" + ("触发 → 切防守" if new.get("overheat") else "解除 → 切回轮动"), []))
+    # 旧快照只有当日过热指标，不能据此推断正式防守状态。
+    was_defending, is_defending = old.get("defense_active"), new.get("defense_active")
+    if isinstance(was_defending, bool) and isinstance(is_defending, bool):
+        if was_defending != is_defending:
+            ev.append(("进入过热防守" if is_defending else "结束过热防守", []))
 
     # ③ 空仓冷却触发（2026-11-04 修：必须按 cash_src 区分，否则 D3 会被报成 P3）
     #   背景：p3_active 只表示「当前空仓中」，含 D3 止损 / P3 止盈 / 防守期持币三种。

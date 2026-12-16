@@ -383,6 +383,14 @@ def _switch_open_return(panel, panel_open, i, held, target, cash_proxy):
     return leg(held, True) * leg(target, False) - 1.0
 
 
+def a40_downside_windows(panel: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Use two adjacent 40-return windows on the same ETF, including signal-day return."""
+    valid = panel.where(np.isfinite(panel) & (panel > 0))
+    downside = valid.pct_change(fill_method=None).clip(upper=0).pow(2)
+    recent = downside.rolling(40, min_periods=40).sum()
+    return recent, recent.shift(40)
+
+
 def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: int,
              pool: List[str], defensive: str, *, sticky: float = 1.0,
              enter_dev: float = 12.0, enter_lead: float = 15.0,
@@ -479,7 +487,7 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
              # cb_off_force：True 且 scope=both/exit 时防守期内也立即切回轮动（绕过 min_def_days）。
              cb_off: Optional[pd.Series] = None, cb_off_scope: str = "both",
              cb_off_force: bool = False,
-             power_dip_b: bool = False) -> dict:
+             power_dip_b: bool = False, a40_shadow: bool = False) -> dict:
     """策略B 状态机 (ROT / DEF)。value_engine=True 时防守期叠加价值引擎择时,
     不满足条件则持币 CASH —— 这会打破策略B「始终满仓」的设计, 属设计变更非缺陷。
 
@@ -511,6 +519,9 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
     avail_log: List[tuple] = []
     head_log: List[tuple] = []
     stick_hits = 0
+    decisions: dict[str, dict] = {}
+    defense_since = None
+    a40_windows = a40_downside_windows(panel[pool]) if a40_shadow else None
     ve_hold = (value_engine_hold(panel, defensive, dates)
                if value_engine else None)
     entry_px: Optional[float] = None     # 当前持仓的建仓价（收盘口径）
@@ -643,6 +654,15 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
         dev_eff = sig["dev"].get(eff_head, float("nan"))
 
         prev_state = state
+        raw_hot = bool(dev_eff > enter_dev or sig["lead"] > enter_lead)
+        a40_recent = a40_previous = None
+        if a40_windows is not None:
+            latest = a40_windows[0][eff_head].iat[i]
+            previous = a40_windows[1][eff_head].iat[i]
+            if np.isfinite(latest) and np.isfinite(previous):
+                a40_recent, a40_previous = float(latest), float(previous)
+        a40_ok = a40_windows is None or (
+            a40_recent is not None and a40_recent > a40_previous)
         reason = ""
         # ---- 2026-11-30 研究：熔断门控（cb_off，默认 None = 完全关闭、逐位等价）----
         #   cb_off = 与 dates 对齐的布尔序列；True 表示「当日不看过热判据」。
@@ -660,7 +680,7 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                     _dev_fire = False
                 if cb_off_scope in ("both", "lead"):
                     _lead_fire = False
-            if _dev_fire or _lead_fire:
+            if (_dev_fire or _lead_fire) and a40_ok:
                 state = "DEF"
                 def_days = 0
                 def_lock_code = None     # 新一次防守期 ⇒ 重新锁定次名
@@ -682,6 +702,8 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                 reason = (f"降温(乖离{dev_eff:+.2f}%<{exit_dev:.0f}% 且 "
                           f"领先{sig['lead']:+.2f}pp<{exit_lead:.0f}pp) 且防守满 "
                           f"{min_def_days} 日 -> 切回轮动")
+        if state != prev_state:
+            defense_since = str(dates[i].date()) if state == "DEF" else None
         # 目标持仓: ROT -> 粘性后头名; DEF -> 价值引擎满足则持防守位, 否则持币
         note_cool = ""
         if state == "ROT":
@@ -1166,6 +1188,14 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                     _vt = None
                 if _vt is not None and _vt == _vt and _vt > 0:
                     pos_w = min(1.0, float(vol_target) / _vt)
+        decisions[str(dates[i].date())] = dict(
+            target=target, previous=held, state=state, heat_trigger=raw_hot,
+            defense_since=defense_since, defense_days=int(def_days),
+            raw_head=raw_head, effective_head=eff_head, lead=float(sig["lead"]),
+            dev=float(dev_eff), a40_recent=a40_recent, a40_previous=a40_previous,
+            a40_confirmed=(bool(a40_ok) if a40_shadow else None),
+            nav_at_close=float(nav),
+        )
         ret = 0.0
         # ★★ 成交时点（2026-11-01 二次修正）：买卖必须同一时刻。
         # 旧实现只算新仓 open_T1→close_T1，漏了旧仓 close_T→open_T1 的隔夜跳空
@@ -1253,7 +1283,7 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
             dip5_state.append((dates[i], None, None, int(dip5_hold)))
 
     nd = pd.Series({d.strftime("%Y-%m-%d"): v for d, v in navs})
-    return dict(navs=nd, trades=trades, held_log=held_log,
+    return dict(navs=nd, trades=trades, held_log=held_log, decisions=decisions,
                 avail_log=avail_log, head_log=head_log,
                 stick_hits=stick_hits, final=float(nd.iloc[-1]),
                 cash_days=int(sum(1 for _d, t in held_log if t == "CASH")),
