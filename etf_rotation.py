@@ -631,7 +631,7 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
             elif p3.get("dip5_active"):
                 _src_kind = "低吸"
             elif overheated:
-                _src_kind = "过热切防守"
+                _src_kind = "过热防守"
             elif p3.get("prev_hold") and p3.get("prev_hold") == _h_p3 \
                     and _h_p3 != p3.get("base_hold"):
                 # 目标=昨日持仓 且 与基础轮动头名不同 ⇒ 粘性带内保留
@@ -650,7 +650,8 @@ def _combo_summary_html(recent, sub_html="", overheated=False):
             #   「未触发过热熔断，持仓已一致 · 无交易」，与「→ 无需动作」完全同义。
             #   把「正常轮动」并进括号，孤儿行整段删除。
             if pill_cls == "ok":
-                _mode = "防守期" if overheated else "正常轮动"
+                _mode = ("防守期" if overheated else
+                         ("正常轮动" if p3.get("decision") else "组合状态待核实"))
                 pill += (f'<span class="pillcal">（{_mode} · Calmar '
                          f'<b>{_cal:.2f}</b>）</span>')
             # 2026-11-26（用户反馈「很乱」）：换仓/空仓日主句本来就长，
@@ -3588,14 +3589,14 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
         except Exception:                              # noqa: BLE001
             _prev_held = None
     # def_code / def_nm / ve_state / ve_ok / def_now_txt 已在上方（排名表前）算好，此处直接复用。
-    if overheated:
+    if defense_active or (not primary and overheated):
         if ve_state == "数据不足":
             final_code, final_nm = "CASH", CASH_LABEL
-            final_note = ("头名已触发过热熔断，但防守位 200 日线数据不足，"
+            final_note = ("当前处于防守期，防守位 200 日线数据不足，"
                           "价值引擎无法判定 → 持币")
         elif ve_ok:
             final_code, final_nm = def_code, def_nm
-            final_note = (f"头名已触发过热熔断（乖离 {head1.dev:+.2f}% 或 领先 {lead:+.2f}pp 触线）；"
+            final_note = (f"当前处于防守期；"
                           f"价值引擎对防守位判定为「{ve_state}」"
                           f"（偏离 MA200 {ve_ratio:+.2f}%）→ 建议切到防守位")
         else:
@@ -4072,8 +4073,7 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                                "你现在持有的是<b>抄底选出的末位标的</b>（不是头名），"
                                "本轮无需关注防守位（仅过热熔断时启用）。</span>")
             else:
-                guide_note += ("<span class='dimtxt'><br>ℹ️ 头名未过热，"
-                               "正式目标持仓如上。</span>")
+                guide_note += "<span class='dimtxt'><br>正式目标持仓如上。</span>"
 
     # ---- 防守位操作指南（规则常驻报告，不必记；强度随是否进入防守期切换）----
     if ve_state == "数据不足":
@@ -5826,6 +5826,18 @@ def main():
     ap.add_argument("--state-out", default=None,
                     help="同时输出状态快照 JSON（供「仅换仓/触发日提醒」比对用）")
     a = ap.parse_args()
+    # 现有手动刷新工作流提交 docs/。A40 单独存放，正式日报及通知不读取该目录。
+    if (os.getenv("GITHUB_ACTIONS") == "true"
+            and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and os.path.normpath(a.state_out or "") == os.path.join("docs", "state.json")):
+        if a.a40_output is None:
+            a.a40_output = os.path.join("docs", "research", "a40")
+        try:
+            from a40_observation import run_regressions
+            run_regressions()
+        except Exception as exc:
+            print(f"::warning::A40 回归检查失败，本次暂停影子记录: {exc}", file=sys.stderr)
+            a.a40_output = None
 
     pool_path = a.pool or (DEFAULT_POOL if os.path.exists(DEFAULT_POOL) else None)
     info = []
@@ -5887,7 +5899,10 @@ def main():
                             f"。⚠ <b>价格为盘中快照、非收盘价</b>，动横与信号会随盘中波动；"
                             f"收盘后请再跑一次以收盘价复算。")
                     else:
-                        if ok_n == len(pool):
+                        quote_day = pd.Timestamp(res["lastdate"])
+                        quotes = df.loc[pd.to_datetime(df["date"]) == quote_day]
+                        closes = set(quotes.loc[np.isfinite(quotes["close"]) & (quotes["close"] > 0), "code"])
+                        if set(c for c, _, _ in pool) <= closes:
                             complete_close = str(res["lastdate"])[:10]
                         live_txt = (
                             f"✓ <b>在线前复权数据</b>　数据源 <b>{source}</b>"
