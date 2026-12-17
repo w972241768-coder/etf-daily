@@ -1,7 +1,7 @@
 {
-  "asof": "2026-12-16",
-  "recorded_at": "2026-12-16T21:32:11.775418+08:00",
-  "source_commit": "0d00e07ed7b155611b35524633abada13576412d",
+  "asof": "2026-12-17",
+  "recorded_at": "2026-12-17T15:42:47.205965+08:00",
+  "source_commit": "942c4e2152fd4e1109a6e46ca33db656a086775f",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
@@ -57,20 +57,20 @@
   },
   "baseline": {
     "current": {
-      "target": "512040",
+      "target": "588170",
       "previous": "512040",
-      "state": "DEF",
+      "state": "ROT",
       "heat_trigger": false,
-      "defense_since": "2026-11-27",
-      "defense_days": 13,
+      "defense_since": null,
+      "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 13.436248927092407,
-      "dev": 7.258011449628232,
+      "lead": 7.141014300457038,
+      "dev": 4.815493326354359,
       "a40_recent": null,
       "a40_previous": null,
       "a40_confirmed": null,
-      "nav_at_close": 30.27163934976495
+      "nav_at_close": 30.069532649283534
     },
     "trades": [
       {
@@ -3894,6 +3894,20 @@
         "m_head": 26.11,
         "dev": 8.13,
         "nav": 29.070578
+      },
+      {
+        "date": "2026-12-17",
+        "frm": "512040",
+        "to": "588170",
+        "frm_name": "价值ETF富国",
+        "to_name": "科创半导体ETF华夏",
+        "state": "ROT",
+        "reason": "降温(乖离+4.82%<9% 且 领先+7.14pp<10pp) 且防守满 5 日 -> 切回轮动",
+        "tie": false,
+        "lead": 7.14,
+        "m_head": 12.18,
+        "dev": 4.82,
+        "nav": 30.069533
       }
     ],
     "daily": {
@@ -17440,7 +17454,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513100",
+        "raw_head": "513660",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -30888,6 +30902,22 @@
         "a40_previous": null,
         "a40_confirmed": null,
         "nav_at_close": 30.27163934976495
+      },
+      "2026-12-17": {
+        "target": "588170",
+        "previous": "512040",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 7.141014300457038,
+        "dev": 4.815493326354359,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 30.069532649283534
       }
     },
     "engine_nav": {
@@ -32578,25 +32608,26 @@
       "2026-12-14": 30.39419659409598,
       "2026-12-15": 30.492242389560804,
       "2026-12-16": 30.27163934976495,
-      "2026-12-17": 30.27163934976495
+      "2026-12-17": 30.0755477588353,
+      "2026-12-18": 30.069532649283534
     }
   },
   "a40": {
     "current": {
-      "target": "512040",
+      "target": "588170",
       "previous": "512040",
-      "state": "DEF",
+      "state": "ROT",
       "heat_trigger": false,
-      "defense_since": "2026-11-27",
-      "defense_days": 13,
+      "defense_since": null,
+      "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 13.436248927092407,
-      "dev": 7.258011449628232,
-      "a40_recent": 0.04096234696068827,
-      "a40_previous": 0.022627149714840162,
+      "lead": 7.141014300457038,
+      "dev": 4.815493326354359,
+      "a40_recent": 0.03905442882767004,
+      "a40_previous": 0.01931331913344863,
       "a40_confirmed": true,
-      "nav_at_close": 53.021628542217826
+      "nav_at_close": 52.6676329665239
     },
     "trades": [
       {
@@ -36336,6 +36367,20 @@
         "m_head": 26.11,
         "dev": 8.13,
         "nav": 50.917936
+      },
+      {
+        "date": "2026-12-17",
+        "frm": "512040",
+        "to": "588170",
+        "frm_name": "价值ETF富国",
+        "to_name": "科创半导体ETF华夏",
+        "state": "ROT",
+        "reason": "降温(乖离+4.82%<9% 且 领先+7.14pp<10pp) 且防守满 5 日 -> 切回轮动",
+        "tie": false,
+        "lead": 7.14,
+        "m_head": 12.18,
+        "dev": 4.82,
+        "nav": 52.667633
       }
     ],
     "daily": {
@@ -49882,7 +49927,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513100",
+        "raw_head": "513660",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -63330,6 +63375,22 @@
         "a40_previous": 0.022627149714840162,
         "a40_confirmed": true,
         "nav_at_close": 53.021628542217826
+      },
+      "2026-12-17": {
+        "target": "588170",
+        "previous": "512040",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 7.141014300457038,
+        "dev": 4.815493326354359,
+        "a40_recent": 0.03905442882767004,
+        "a40_previous": 0.01931331913344863,
+        "a40_confirmed": true,
+        "nav_at_close": 52.6676329665239
       }
     },
     "engine_nav": {
@@ -65020,7 +65081,8 @@
       "2026-12-14": 53.2362910059515,
       "2026-12-15": 53.40802097693844,
       "2026-12-16": 53.021628542217826,
-      "2026-12-17": 53.021628542217826
+      "2026-12-17": 52.67816860024394,
+      "2026-12-18": 52.6676329665239
     }
   }
 }
