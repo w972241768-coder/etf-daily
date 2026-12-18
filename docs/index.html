@@ -993,6 +993,60 @@ table.d3tbl.sm{font-size:11.5px}
 <!-- 2026-10-26 用户要求：正文不再单列「D3 单笔止损 · 参照」卡片（现在没人只看这一条）。
      recent["d3"] 仍照常计算并保留在净值曲线里，只是不单独成卡。 -->
 
+<section id="a40-compare" aria-label="正式策略与 A40 对比">
+<style>
+#a40-compare{margin:18px 0;padding:14px 16px;border:1px solid #879aaa55;border-radius:14px;background:#7794ad09;font-size:13px;line-height:1.65;font-variant-numeric:tabular-nums}
+#a40-compare header{display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px}
+#a40-compare strong{font-size:16px}
+#a40-compare mark{border-radius:16px;padding:1px 10px;background:#d4f5e9;color:#0b5849;font-weight:700}
+#a40-compare mark.diff{background:#ffebc4;color:#894200}
+#a40-compare .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+#a40-compare .pair>div{border-top:2px solid #4a8ac7;padding-top:6px;overflow-wrap:anywhere}
+#a40-compare .pair>div+div{border-color:#a28ace}
+#a40-compare b{display:block;font-size:15px}
+#a40-compare small{font-size:12px;opacity:.82}
+#a40-compare details{margin-top:6px}
+#a40-compare summary{cursor:pointer}
+</style>
+<div id="a40-view">正式策略与 A40 · 请启用 JavaScript 查看对比</div>
+<script>
+(function(d){
+  const view=document.getElementById('a40-view');
+  const {day,base,shadow,record,names,preview,proxy}=d;
+  const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  if(!base?.target || !shadow?.target || !day || base.target!==d.hold){
+    view.textContent='正式策略与 A40 · '+(day||'')+' · '+(d.error||'同日信号缺失或与正式持仓不符，暂停比较');
+    return;
+  }
+  const code=c=>c==='CASH'?(proxy||'CASH'):c;
+  const label=c=>esc([code(c),names[code(c)]].filter(Boolean).join(' '));
+  const action=s=>!s.previous?'初始记录':s.previous===s.target?'续持':'由 '+esc(code(s.previous))+' 转入';
+  const same=base.target===shadow.target, stateSame=base.state===shadow.state;
+  const tag=!same?'目标不同':!stateSame?'目标相同 · 状态不同':base.previous!==shadow.previous?'目标相同 · 上期不同':'目标与状态一致';
+  const signed=n=>Math.abs(n)<0.00005?'0.0000':(n>0?'+':'')+n.toFixed(4);
+  const match=(x,y)=>x && ['target','previous','state','heat_trigger','a40_confirmed','a40_recent','a40_previous','effective_head','nav_at_close'].every(k=>x[k]===y[k]) && Number.isFinite(x.forward_nav);
+  const ok=!preview && record?.asof===day && record.segment_start && record.segment_start<=day && match(record.baseline,base) && match(record.a40,shadow);
+  function column(title,s,r){
+    const state=s.state==='DEF'?'过热防守':s.target==='CASH'?'空仓替代':s.state==='ROT'?'轮动':esc(s.state||'待核对');
+    return '<div>'+title+' · '+state+'<b>'+label(s.target)+'</b>'+action(s)
+      +(ok && record.segment_start!==day?'<br>前瞻累计 '+signed((r.forward_nav-1)*100)+'%':'')+'</div>';
+  }
+  const info=preview?'盘中快照，不写入收盘前瞻。':ok?
+    (record.missing_sessions?'中间缺 '+esc(record.missing_sessions)+' 个交易日，已重新起算。':'')
+    +(record.segment_start===day?'本段首日，尚无区间收益。':'自 '+esc(record.segment_start)+' 起，A40 减正式 '+signed(100*(record.a40.forward_nav-record.baseline.forward_nav))+' 个百分点。')
+    :'同日首份前瞻记录缺失或与当前快照不符，暂停展示收益。';
+  const num=n=>Number.isFinite(n)?n.toFixed(6):'—';
+  const confirm=!Number.isFinite(shadow.a40_recent)||!Number.isFinite(shadow.a40_previous)||shadow.a40_confirmed==null?'数据不足':shadow.a40_confirmed?'通过':'未通过';
+  view.innerHTML='<header><strong>正式策略 vs A40</strong><mark class="'+(same&&stateSame&&base.previous===shadow.previous?'':'diff')+'">'+tag+'</mark><small>'+esc(day)+(preview?' 盘中预览':' 收盘')+'</small></header>'
+    +'<div class="pair">'+column('正式策略',base,record?.baseline)+column('A40 观察',shadow,record?.a40)+'</div>'
+    +'<div>'+info+'</div><details><summary>正式过热条件'+(base.heat_trigger?'触发':'未触发')+' · A40 额外确认'+confirm+'</summary>'
+    +'A40 只在启动过热防守时增加确认，单独通过不会触发换仓。有效头名 '+label(shadow.effective_head)
+    +' 的负日收益平方和，最近 40 日 '+num(shadow.a40_recent)+'，此前 40 日 '+num(shadow.a40_previous)
+    +'，近期须严格更大。历史防守状态也可能影响今天的目标。<br>前瞻按连续收盘记录计算，计入换仓费。仅作观察，执行以正式策略为准。</details>';
+})({"day":"2026-12-18","preview":false,"base":{"target":"588170","previous":"588170","state":"ROT","heat_trigger":false,"defense_since":null,"defense_days":0,"raw_head":"588170","effective_head":"588170","lead":8.433422633346098,"dev":4.122038299253505,"a40_recent":null,"a40_previous":null,"a40_confirmed":null,"nav_at_close":30.107072640106608},"shadow":{"target":"588170","previous":"588170","state":"ROT","heat_trigger":false,"defense_since":null,"defense_days":0,"raw_head":"588170","effective_head":"588170","lead":8.433422633346098,"dev":4.122038299253505,"a40_recent":0.03905442882767004,"a40_previous":0.019304702438506436,"a40_confirmed":true,"nav_at_close":52.73338531729359},"proxy":"511010","record":{"asof":"2026-12-18","recorded_at":"2026-12-18T15:55:57.296651+08:00","config":{"version":"power_ma60_dip_b+a40-v1","cost":0.0002,"cash_proxy":"511010","settings":{"loss_cool":0.03,"loss_days":5,"roc_q":0.95,"roc_days":20,"roc_n":60,"roc_min_periods":250,"weak_mode":"allneg","weak_rank":1,"weak_delay":0,"weak_cd":0,"weak_min_pool":5,"weak_exit_ma20":true,"weak_exit_days":10,"weak_max_vol":45,"weak_vol_mode":"downside","sticky":1,"enter_dev":12,"enter_lead":15,"exit_dev":9,"exit_lead":10,"min_def_days":5,"buy":0.0001,"sell":0.0001,"W":20,"MA":20,"value_engine":true,"cash_proxy":"511010","power_dip_b":true,"dip5_thr":-6,"dip5_hold":5,"dip5_hard":false,"dip5_stop_pct":0.03,"dip5_no_new_on_last":true},"pool":["159967","510300","513100","513660","516080","518880","561700","563300","588170"],"defensive":"512040","base_date":"2019-12-31"},"source_commit":"e6c4bf075894acb29e65f7f26edefa18a7c8957b","previous_observation":"2026-12-17","missing_sessions":0,"segment_start":"2026-12-17","baseline":{"target":"588170","previous":"588170","state":"ROT","heat_trigger":false,"defense_since":null,"defense_days":0,"raw_head":"588170","effective_head":"588170","lead":8.433422633346098,"dev":4.122038299253505,"a40_recent":null,"a40_previous":null,"a40_confirmed":null,"nav_at_close":30.107072640106608,"target_close":0.802,"forward_nav":1.0012484394506866},"a40":{"target":"588170","previous":"588170","state":"ROT","heat_trigger":false,"defense_since":null,"defense_days":0,"raw_head":"588170","effective_head":"588170","lead":8.433422633346098,"dev":4.122038299253505,"a40_recent":0.03905442882767004,"a40_previous":0.019304702438506436,"a40_confirmed":true,"nav_at_close":52.73338531729359,"target_close":0.802,"forward_nav":1.0012484394506866}},"hold":"588170","names":{"588170":"科创半导体ETF华夏"}});
+</script>
+</section>
+
 
 <style>
 .cvbox{position:relative;width:100%;min-width:0}
