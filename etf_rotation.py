@@ -3156,12 +3156,39 @@ def build_vol_map(df, codes, n=60):
     return out
 
 
+def _a40_card(recent, pivot, output, snapshot, error):
+    """Embed this run's two decisions. Never fall back to cached latest.json."""
+    try:
+        day = str(pivot)
+        p3 = (recent or {}).get("p3") or {}
+        data = dict(p3.get("a40_view") or {})
+        if not p3.get("ok") or not p3.get("decision"):
+            data = dict(day=day, error="正式策略复算不可用，暂停比较")
+        elif data.get("day") != day:
+            data = dict(day=day, error=error or "行情日期不齐或非当日数据，暂停比较")
+        elif output and data.get("shadow") and not data.get("preview"):
+            path = os.path.join(output, "observations", day + ".json")
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    data["record"] = json.load(stream)
+            except (OSError, ValueError):
+                data["record"] = None
+        data.update(hold=p3.get("hold"), names={s.code: s.name for s in snapshot})
+        payload = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+        with open(os.path.join(HERE, "a40_card.html"), encoding="utf-8") as stream:
+            return stream.read().replace("__A40_DATA__", payload)
+    except Exception as exc:
+        print(f"::warning::A40 展示失败: {exc}")
+        return '<div id="a40-compare">A40 对比暂不可用，请查看正式策略。</div>'
+
+
 def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
                 swap_days, tie_days, head1, head2, lead, overheated,
                 overheat_dev, overheat_lead, info, source, now,
                 watch=(), info_watch=(), freshness=(False, ""), live=(False, ""),
                 recent=None, adj_note="", yearly=None, idx=None, ve_curve=None,
-                ve_track=None, ve2_curve=None, vol_map=None, synth_ref=None):
+                ve_track=None, ve2_curve=None, vol_map=None, synth_ref=None,
+                a40_card=""):
     primary = ((recent or {}).get("p3") or {}).get("decision") or {}
     primary_target = primary.get("target")
     defense_active = primary.get("state") == "DEF"
@@ -5514,6 +5541,8 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
 
 {rr_block}
 
+{a40_card}
+
 {_curve_block(recent.get("curve") if recent else "")}
 
 {_health_html(((recent or {}).get("p3") or {}).get("metrics"))}
@@ -5826,7 +5855,8 @@ def main():
     ap.add_argument("--state-out", default=None,
                     help="同时输出状态快照 JSON（供「仅换仓/触发日提醒」比对用）")
     a = ap.parse_args()
-    # 现有手动刷新工作流提交 docs/。A40 单独存放，正式日报及通知不读取该目录。
+    # A40 仅用于观察卡，不进入正式持仓和通知。
+    a40_error = ""
     if (os.getenv("GITHUB_ACTIONS") == "true"
             and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
             and os.path.normpath(a.state_out or "") == os.path.join("docs", "state.json")):
@@ -5838,12 +5868,14 @@ def main():
         except Exception as exc:
             print(f"::warning::A40 回归检查失败，本次暂停影子记录: {exc}", file=sys.stderr)
             a.a40_output = None
+            a40_error = "A40 回归检查未通过，暂停比较"
 
     pool_path = a.pool or (DEFAULT_POOL if os.path.exists(DEFAULT_POOL) else None)
     info = []
     info_by_code = {}
     live_on, live_txt, live_err = False, "", ""
     complete_close = None
+    preview_day = None
     adj_note = ("数据为通达信本地 vipdoc 不复权价；ETF 分红日会有约 0.6~0.8pp 的假跳空，"
                 "拆分日（如 588170 于 2026-07-06 每 1 拆 3）更会产生高达 90+pp 的虚假动横跳变 —— "
                 "⚠ 请恢复联网后用在线前复权数据重跑。")
@@ -5892,6 +5924,10 @@ def main():
                     source = res["src"]
                     live_on = True
                     if res["live"]:
+                        preview_rows = df.loc[pd.to_datetime(df["date"]) == pd.Timestamp(res["lastdate"])]
+                        valid = np.isfinite(preview_rows["close"]) & (preview_rows["close"] > 0)
+                        if set(c for c, _, _ in pool) <= set(preview_rows.loc[valid, "code"]):
+                            preview_day = str(res["lastdate"])[:10]
                         live_txt = (
                             f"⚡ <b>盘中实时数据</b>（未收盘）　数据源 <b>{source}</b>"
                             f"　｜　最后一根 = <b>{res['lastdate']}</b> 盘中快照"
@@ -6068,6 +6104,8 @@ def main():
                 enter_dev=a.overheat_dev, enter_lead=a.overheat_lead,
                 value_engine=True, live_df=_live,
                 mine_since=_m_since, mine_capital=_m_cap,
+                a40_preview=bool(a.a40_output and not a.date and preview_day == str(pivot)
+                                 == datetime.now(timezone(timedelta(hours=8))).date().isoformat()),
                 a40_output=(a.a40_output if complete_close == str(pivot)
                             == datetime.now(timezone(timedelta(hours=8))).date().isoformat()
                             and not a.date else None))
@@ -6240,7 +6278,8 @@ def main():
         freshness=(is_stale, fresh_txt), live=(live_on, live_txt),
         recent=recent, adj_note=adj_note, yearly=yearly, idx=idx, ve_curve=ve_curve,
         ve_track=ve_track, ve2_curve=ve2_curve, vol_map=vol_map,
-        synth_ref=synth_ref)
+        synth_ref=synth_ref,
+        a40_card=_a40_card(recent, pivot, a.a40_output, snap, a40_error))
 
     out_dir = a.out and os.path.dirname(os.path.abspath(a.out)) or DEFAULT_OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
