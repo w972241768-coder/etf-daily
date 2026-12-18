@@ -1,7 +1,7 @@
 {
-  "asof": "2026-12-17",
-  "recorded_at": "2026-12-17T15:42:47.205965+08:00",
-  "source_commit": "942c4e2152fd4e1109a6e46ca33db656a086775f",
+  "asof": "2026-12-18",
+  "recorded_at": "2026-12-18T15:55:57.296651+08:00",
+  "source_commit": "e6c4bf075894acb29e65f7f26edefa18a7c8957b",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
@@ -58,19 +58,19 @@
   "baseline": {
     "current": {
       "target": "588170",
-      "previous": "512040",
+      "previous": "588170",
       "state": "ROT",
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 7.141014300457038,
-      "dev": 4.815493326354359,
+      "lead": 8.433422633346098,
+      "dev": 4.122038299253505,
       "a40_recent": null,
       "a40_previous": null,
       "a40_confirmed": null,
-      "nav_at_close": 30.069532649283534
+      "nav_at_close": 30.107072640106608
     },
     "trades": [
       {
@@ -17454,7 +17454,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513660",
+        "raw_head": "513100",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -30918,6 +30918,22 @@
         "a40_previous": null,
         "a40_confirmed": null,
         "nav_at_close": 30.069532649283534
+      },
+      "2026-12-18": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 8.433422633346098,
+        "dev": 4.122038299253505,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 30.107072640106608
       }
     },
     "engine_nav": {
@@ -32609,25 +32625,26 @@
       "2026-12-15": 30.492242389560804,
       "2026-12-16": 30.27163934976495,
       "2026-12-17": 30.0755477588353,
-      "2026-12-18": 30.069532649283534
+      "2026-12-18": 30.107072640106608,
+      "2026-12-19": 30.107072640106608
     }
   },
   "a40": {
     "current": {
       "target": "588170",
-      "previous": "512040",
+      "previous": "588170",
       "state": "ROT",
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 7.141014300457038,
-      "dev": 4.815493326354359,
+      "lead": 8.433422633346098,
+      "dev": 4.122038299253505,
       "a40_recent": 0.03905442882767004,
-      "a40_previous": 0.01931331913344863,
+      "a40_previous": 0.019304702438506436,
       "a40_confirmed": true,
-      "nav_at_close": 52.6676329665239
+      "nav_at_close": 52.73338531729359
     },
     "trades": [
       {
@@ -49927,7 +49944,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513660",
+        "raw_head": "513100",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -63391,6 +63408,22 @@
         "a40_previous": 0.01931331913344863,
         "a40_confirmed": true,
         "nav_at_close": 52.6676329665239
+      },
+      "2026-12-18": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 8.433422633346098,
+        "dev": 4.122038299253505,
+        "a40_recent": 0.03905442882767004,
+        "a40_previous": 0.019304702438506436,
+        "a40_confirmed": true,
+        "nav_at_close": 52.73338531729359
       }
     },
     "engine_nav": {
@@ -65082,7 +65115,8 @@
       "2026-12-15": 53.40802097693844,
       "2026-12-16": 53.021628542217826,
       "2026-12-17": 52.67816860024394,
-      "2026-12-18": 52.6676329665239
+      "2026-12-18": 52.73338531729359,
+      "2026-12-19": 52.73338531729359
     }
   }
 }
