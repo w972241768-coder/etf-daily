@@ -1,10 +1,6 @@
 {
-  "ok": true,
-  "value": 136731.8,
-  "change_pct": -2.07,
-  "state": "空头区间",
-  "trade_date": "2026-12-18",
-  "updated_at": "2026-12-18",
+  "ok": false,
+  "error": "登录态失效，请更新 ZGNB_TOKEN",
   "source": "zgnb.top",
-  "fetched_at": "2026-12-18 19:57:44"
+  "fetched_at": "2026-12-21 14:32:19"
 }
