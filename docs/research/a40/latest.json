@@ -1,7 +1,7 @@
 {
   "asof": "2026-12-21",
-  "recorded_at": "2026-12-21T22:15:28.533317+08:00",
-  "source_commit": "9106d4f4ad407b2a982aba2b7ac2711fd373d842",
+  "recorded_at": "2026-12-21T22:22:19.132117+08:00",
+  "source_commit": "24d89bd443cd68dd56d5a260a3f90d86271c5879",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
