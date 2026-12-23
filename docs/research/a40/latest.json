@@ -1,7 +1,7 @@
 {
-  "asof": "2026-12-21",
-  "recorded_at": "2026-12-21T22:22:19.132117+08:00",
-  "source_commit": "24d89bd443cd68dd56d5a260a3f90d86271c5879",
+  "asof": "2026-12-23",
+  "recorded_at": "2026-12-23T15:39:58.274925+08:00",
+  "source_commit": "7ad56a797cb589386ef5b0c1038a7b5d8ff8ff8f",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
@@ -65,12 +65,12 @@
       "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 9.523584398839557,
-      "dev": 3.1884057971014457,
+      "lead": 7.797088525825235,
+      "dev": -6.958959979607437,
       "a40_recent": null,
       "a40_previous": null,
       "a40_confirmed": null,
-      "nav_at_close": 30.069532649283534
+      "nav_at_close": 27.404193300845165
     },
     "trades": [
       {
@@ -30950,6 +30950,38 @@
         "a40_previous": null,
         "a40_confirmed": null,
         "nav_at_close": 30.069532649283534
+      },
+      "2026-12-22": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 3.8627143790917575,
+        "dev": -3.28993779259924,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 28.30515308059898
+      },
+      "2026-12-23": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 7.797088525825235,
+        "dev": -6.958959979607437,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 27.404193300845165
       }
     },
     "engine_nav": {
@@ -32643,7 +32675,9 @@
       "2026-12-17": 30.0755477588353,
       "2026-12-18": 30.107072640106608,
       "2026-12-21": 30.069532649283534,
-      "2026-12-22": 30.069532649283534
+      "2026-12-22": 28.30515308059898,
+      "2026-12-23": 27.404193300845165,
+      "2026-12-24": 27.404193300845165
     }
   },
   "a40": {
@@ -32656,12 +32690,12 @@
       "defense_days": 0,
       "raw_head": "588170",
       "effective_head": "588170",
-      "lead": 9.523584398839557,
-      "dev": 3.1884057971014457,
-      "a40_recent": 0.03611030733678038,
-      "a40_previous": 0.022203188892243146,
+      "lead": 7.797088525825235,
+      "dev": -6.958959979607437,
+      "a40_recent": 0.03621079993811774,
+      "a40_previous": 0.025678312642903607,
       "a40_confirmed": true,
-      "nav_at_close": 52.6676329665239
+      "nav_at_close": 47.99921606187571
     },
     "trades": [
       {
@@ -63457,6 +63491,38 @@
         "a40_previous": 0.022203188892243146,
         "a40_confirmed": true,
         "nav_at_close": 52.6676329665239
+      },
+      "2026-12-22": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 3.8627143790917575,
+        "dev": -3.28993779259924,
+        "a40_recent": 0.03519763584071327,
+        "a40_previous": 0.026510965300016048,
+        "a40_confirmed": true,
+        "nav_at_close": 49.577272480348334
+      },
+      "2026-12-23": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "588170",
+        "effective_head": "588170",
+        "lead": 7.797088525825235,
+        "dev": -6.958959979607437,
+        "a40_recent": 0.03621079993811774,
+        "a40_previous": 0.025678312642903607,
+        "a40_confirmed": true,
+        "nav_at_close": 47.99921606187571
       }
     },
     "engine_nav": {
@@ -65150,7 +65216,9 @@
       "2026-12-17": 52.67816860024394,
       "2026-12-18": 52.73338531729359,
       "2026-12-21": 52.6676329665239,
-      "2026-12-22": 52.6676329665239
+      "2026-12-22": 49.577272480348334,
+      "2026-12-23": 47.99921606187571,
+      "2026-12-24": 47.99921606187571
     }
   }
 }
