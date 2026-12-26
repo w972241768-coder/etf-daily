@@ -42,16 +42,32 @@ def early_exit(panel, version):
     return decide
 
 
-def signals(panel, dates, start, end, pool, defensive, settings, base, a40, day):
+def signals(panel, dates, start, end, pool, defensive, settings, base, a40, day, table=None):
     import etf_backtest_long as bl
     runs = {"BASE": base, "A40": a40}
     for name in ("N1", "M1"):
         runs[name] = bl.backtest(panel, dates, start, end, pool, defensive,
-                                 observation_exit=early_exit(panel, name), **settings)
+                                 observation_exit=early_exit(panel, name), sig_list=table, **settings)
     targets = {k: runs[k]["decisions"][day]["target"] for k in VERSIONS}
     if any(t not in [*pool, defensive, "CASH"] for t in targets.values()):
         raise ValueError("未知持仓")
-    return targets
+    history = {}
+    calendar = list(base["decisions"])
+    for k in VERSIONS:
+        decisions = runs[k]["decisions"]
+        if list(decisions) != calendar or calendar[-1] != day:
+            raise ValueError("四版回测日期不一致")
+        peak = dd = deep = 0
+        for item in decisions.values():
+            nav = float(item["nav_at_close"])
+            if not math.isfinite(nav) or nav <= 0:
+                raise ValueError("无效净值")
+            peak = max(peak, nav)
+            fall = 1 - nav / peak
+            dd = max(dd, fall)
+            deep += int(fall >= .10)
+        history[k] = dict(nav=nav, dd=dd, deep=deep)
+    return targets, history
 
 
 def advance(day, targets, prices, config, last=None):
@@ -119,12 +135,19 @@ def archive(root, day, panel, targets, settings, pool, defensive, start):
     files = sorted(directory.glob("????-??-??.json"))
     last = json.loads(files[-1].read_text(encoding="utf-8")) if files else None
     path = directory / (day + ".json")
-    if not last or day != last["asof"]:
-        row = advance(day, targets, panel, cfg, last)
+    # Recompute against the same previous day even for duplicate refreshes.
+    # Corrections to either side of a return must not silently change the frozen series.
+    duplicate = bool(last and day == last["asof"])
+    prior = last
+    if duplicate:
+        prior = json.loads(files[-2].read_text(encoding="utf-8")) if len(files)>1 else None
+    row = advance(day, targets, panel, cfg, prior)
+    if not duplicate:
         row.update(recorded_at=stamp.isoformat(), source_commit=os.getenv("GITHUB_SHA"))
         _atomic_json(path, row, first_only=True)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    if saved["targets"] != targets or saved["config"] != cfg:
+    fields = ("asof", "previous", "config", "targets", "stats", "start", "sessions", "gap", "pairs")
+    if any(saved[k] != row[k] for k in fields):
         raise ValueError("与首次收盘归档不同，保留原记录")
     return saved
 
@@ -139,17 +162,19 @@ def render(data, output):
     snapshot = row
     if not row and root and (root / "four_reference.json").exists():
         snapshot = json.loads((root / "four_reference.json").read_text(encoding="utf-8"))
-    targets = data.get("four_targets") if data.get("preview") else None
-    preview = bool(targets)
+    targets = data.get("four_targets")
+    preview = bool(targets and data.get("preview"))
     day = data.get("day")
     if preview:
         stamp = day + " · 盘中预览，未归档"
+    elif targets:
+        stamp = day + (" · 历史复算，未计入前瞻" if data.get("replay") else " · 收盘归档")
     elif snapshot:
         targets = snapshot["targets"]
         stamp = snapshot["asof"] + (" · 收盘归档" if row else " · 历史复算，未计入前瞻")
     else:
         stamp = "等待首次收盘记录"
-    if targets and (preview or snapshot["asof"] == day) and targets["BASE"] != data.get("hold"):
+    if targets and (data.get("four_targets") or snapshot["asof"] == day) and targets["BASE"] != data.get("hold"):
         return '<section id="four-forward">四版前瞻 · 与正式持仓不符，暂停比较</section>'
     proxy = row["config"]["proxy"] if row else "511010"
     def label(code):
@@ -176,6 +201,11 @@ def render(data, output):
                 n = pair["closed"]
                 status = {"same":"", "inherited":" · 起始分歧不计", "open":" · 另有进行中"}[pair["status"]]
                 note = (f'已结 {n} 次 · 胜 {pair["wins"]} · 平 {pair["ties"]}' if n else "暂无已结分歧") + status
+        if not stats:
+            tiles.append(f'<div class="fv-item{" fv-alt" if diff else ""}"><div class="fv-top">'
+                         f'<strong>{titles[k]}</strong><span>{tag if targets else "待记录"}</span></div>'
+                         f'<div class="fv-code">{position}</div></div>')
+            continue
         tiles.append(f'<div class="fv-item{" fv-alt" if diff else ""}"><div class="fv-top">'
                      f'<strong>{titles[k]}</strong><span>{tag if targets else "待记录"}</span></div>'
                      f'<div class="fv-code">{position}</div><div class="fv-num">{nav}</div>'
@@ -185,7 +215,38 @@ def render(data, output):
         info = f'净值区间 {row["start"]} 至 {row["asof"]} · {row["sessions"]} 次收盘记录'
         if row["previous"] and row["start"] == row["asof"]:
             info += f' · 缺 {row["gap"]} 个交易日，已重新起算'
-    if data.get("four_error") or (not preview and row and day != row["asof"]):
+    if data.get("four_error"):
+        info += " · 本次核验未通过，请检查行情和归档，仅展示已有记录"
+    elif not preview and row and day != row["asof"]:
         info += " · 本期未更新，仅展示上次归档"
+    different = [k for k in VERSIONS[1:] if targets and targets[k] != targets["BASE"]]
+    summary = ("、".join(different)+" 与正式版目标不同" if different else "四版目标一致") if targets else "等待信号"
+    if preview and row:
+        info += " · 仅目标为盘中数据，净值和胜负沿用上次收盘"
+    tip = ("净值、最大回撤及分歧统计等待首次收盘归档。" if not row else
+           "大号数字为前瞻净值，差值按同一起点的累计收益计算。")
+    hist = data.get("history")
+    def grid(headers, rows):
+        def line(cells):
+            return '<div class="fv-line">' + ''.join('<span>'+escape(str(c))+'</span>' for c in cells) + '</div>'
+        return '<div class="fv-table">'+line(headers)+''.join(line(r) for r in rows)+'</div>'
+    past = "本期历史复算不可用"
+    if hist:
+        past = '<small>2020-01-01 至 '+escape(day)+(' · 含盘中估算' if preview else '')+'</small>'
+        past += grid(["版本","净值","最大回撤","深回撤天数"],
+                     [[titles[k], f'{hist[k]["nav"]:.2f}倍', f'{hist[k]["dd"]:.2%}', hist[k]["deep"]] for k in VERSIONS])
+    forward = []
+    events = []
+    for k in VERSIONS:
+        s = row and row["stats"][k]
+        delta = "基准" if k=="BASE" else (f'{100*(s["nav"]-row["stats"]["BASE"]["nav"]):+.2f}' if s else "—")
+        forward.append([titles[k], f'{s["nav"]-1:+.2%}' if s else "—", f'{s["drawdown"]:.2%}' if s else "—", delta])
+        if k!="BASE":
+            pair = row and row["pairs"]["BASE-"+k]
+            n = pair["closed"] if pair else 0
+            wins = pair["wins"] if pair else 0
+            events.append([k,n,wins,f'{wins/n:.1%}' if n else '—'])
     return Path(__file__).with_name("four_card.html").read_text(encoding="utf-8").replace(
-        "__STAMP__", escape(stamp)).replace("__INFO__", escape(info)).replace("__TILES__", "".join(tiles))
+        "__STAMP__", escape(stamp)).replace("__PAST__",past).replace(
+        "__FORWARD__", grid(["版本","累计收益","最大回撤","超额(pp)"], forward)).replace(
+        "__EVENTS__",grid(["版本","已结束","获胜","胜率"],events)).replace("__TIP__", tip).replace("__SUMMARY__", summary).replace("__INFO__", escape(info)).replace("__TILES__", "".join(tiles))

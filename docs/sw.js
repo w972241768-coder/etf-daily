@@ -44,7 +44,7 @@ self.addEventListener('fetch', (e) => {
   //   ① 轮询 URL 带 ?t=时间戳，每次都不同 ⇒ cache-first 会不断写入新副本，缓存无限膨胀；
   //   ② 不带参数的 state.json 若命中旧缓存，会让「检测 gen 是否更新」直接失效。
   //   ⚠️ 不 respondWith 即代表交给浏览器默认网络请求（SW 不拦截）。
-  if (url.pathname.endsWith('state.json')) return;
+  if (url.pathname.endsWith('state.json') || url.pathname.endsWith('refresh.json')) return;
 
   // HTML：网络优先（保证每天看到最新持仓）
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {

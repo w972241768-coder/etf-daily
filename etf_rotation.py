@@ -5748,6 +5748,10 @@ box-shadow:0 3px 10px rgba(61,87,229,.38)}
 #rfToken{width:100%;box-sizing:border-box;padding:8px;border:1px solid #e2e5ea;border-radius:8px;font-size:13px;margin-bottom:8px}
 #rfPanel button{background:#3d57e5;color:#fff;border:none;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;margin:0 6px 0 0}
 #rfPanel a{color:#3d57e5}
+#rfPanel{max-height:78vh;overflow:auto}
+#rfQuick:not(:empty){font-variant-numeric:tabular-nums;background:#ecf5f5;border-radius:8px;padding:8px;line-height:1.65;margin:6px 0}
+#rfQuick div:first-child,#rfQuick div:nth-child(3){font-weight:700}
+#rfPanel button:disabled{opacity:.6}
 #rfStatus{margin-top:8px;line-height:1.5;color:#42474f}
 #rfGen{margin:0 0 8px;color:#6c717f;font-size:12px}
 </style>
@@ -5759,64 +5763,116 @@ box-shadow:0 3px 10px rgba(61,87,229,.38)}
   <input id="rfToken" type="password" placeholder="ghp_... 或 github_pat_..." />
   <button onclick="rfSaveRun()">保存并刷新</button>
   <button onclick="rfRun()">直接刷新</button>
-  <div id="rfStatus"></div>
+  <div id="rfStatus" role="status"></div>
+  <div id="rfQuick" aria-live="polite"></div>
+  <a href="https://github.com/w972241768-coder/etf-daily/actions/workflows/daily.yml" target="_blank" rel="noopener">查看运行记录</a>
 </div>
 <script>
 (function(){
   var REPO="w972241768-coder/etf-daily", WF="daily.yml", REF="main";
   function el(id){return document.getElementById(id);}
-  // ★ 2026-11-04 修（专家审查指出）：st 必须在外层闭包声明 —— 原写法把
-  //   `var st=el("rfStatus")` 放在 run() 内部，pollGen() 是同级函数访问不到，
-  //   点刷新返回 204 后每秒定时器抛 ReferenceError，倒计时卡死且自动 reload 永远不执行。
-  var st=el("rfStatus");
-  window.rfToggle=function(){var p=el("rfPanel");p.style.display=p.style.display==="none"?"block":"none";};
-  var saved=localStorage.getItem("rfGhToken");
-  if(saved){el("rfToken").value=saved;el("rfToken").placeholder="已保存（可留空直接刷新）";}
-  // ★ 2026-11-04：原来是死等 180 秒再 reload（云端通常 50~90 秒就好了，白等 2 分钟；
-  //   超过 3 分钟时又刷到旧页面）。改为轮询 state.json 的 gen 字段，一变就刷。
-  var baseGen=(el("rfGen").textContent||"").replace(/^.*?：/,"").trim();
-  function pollGen(){
-    var t0=Date.now(), done=false;
-    var tick=setInterval(function(){
-      var s=Math.round((Date.now()-t0)/1000);
-      if(done)return;
-      st.innerHTML="⏳ 云端计算中（已用 "+s+" 秒）…";
-      if(s>=200){done=true;clearInterval(tick);clearInterval(chk);
-        st.innerHTML="⚠️ 超过 200 秒仍未完成，请稍后手动刷新本页，或到 Actions 看运行日志。";}
-    },1000);
-    var chk=setInterval(function(){
-      if(done)return;
-      if(Date.now()-t0<35000)return;              // 前 35 秒不查，避免刚触发就命中旧文件
-      fetch("state.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.json();})
-        .then(function(j){
-          if(done||!j||!j.gen)return;
-          if(baseGen && j.gen===baseGen)return;   // 还没更新
-          done=true;clearInterval(tick);clearInterval(chk);
-          st.innerHTML="✅ 已更新（"+j.gen+"），正在刷新…";
-          setTimeout(function(){location.reload();},700);
-        }).catch(function(){});
-    },10000);
+  var st=el("rfStatus"), quick=el("rfQuick"), busy=false;
+  const api="https://api.github.com/repos/"+REPO+"/";
+  const url="https://github.com/"+REPO+"/actions/workflows/"+WF;
+  window.rfToggle=function(){
+    const p=el("rfPanel");
+    p.style.display=getComputedStyle(p).display==="none"?"block":"none";
+  };
+  function saved(){try{return localStorage.getItem("rfGhToken")||"";}catch(e){return "";}}
+  el("rfToken").value=saved();
+  function lock(active){
+    busy=active;
+    el("rfPanel").querySelectorAll("button").forEach(b=>b.disabled=active);
   }
-  function run(){
-    var tok=el("rfToken").value.trim()||localStorage.getItem("rfGhToken")||"";
+  function result(d){
+    quick.replaceChildren();
+    function line(msg){
+      const div=document.createElement("div");
+      div.textContent=msg;
+      quick.appendChild(div);
+    }
+    line(d.day+" · "+d.mode+" · 本次刷新");
+    if(!d.targets||!d.history){line("四版数据未通过核验，请等待整页更新。");return;}
+    line("目标 / 历史净值 / 最大回撤");
+    for(const k of ["BASE","N1","M1","A40"]){
+      const c=d.targets[k]==="CASH"?d.proxy:d.targets[k], h=d.history[k];
+      line((k==="BASE"?"正式版":k)+"  "+c+" "+(d.names[c]||(c===d.proxy?"国债ETF":""))+" · "+h.nav.toFixed(2)+"倍 / "+(h.dd*100).toFixed(2)+"%");
+    }
+    line("仅上方为本次结果，原页面待发布。");
+  }
+  async function get(path,tok,raw=false){
+    const headers=tok?{Authorization:"Bearer "+tok,Accept:raw?"application/vnd.github.raw+json":"application/vnd.github+json"}:{};
+    const r=await fetch(path,{cache:"no-store",headers,signal:AbortSignal.timeout(7000)});
+    if(!r.ok)throw Error(r.status);
+    return r.json();
+  }
+  async function run(){
+    if(busy)return;
+    const tok=el("rfToken").value.trim()||saved();
     if(!tok){st.textContent="请先粘贴 GitHub Token。";return;}
-    st.textContent="正在触发刷新…";
-    fetch("https://api.github.com/repos/"+REPO+"/actions/workflows/"+WF+"/dispatches",{
-      method:"POST",
-      headers:{"Authorization":"token "+tok,"Accept":"application/vnd.github+json","Content-Type":"application/json"},
-      body:JSON.stringify({ref:REF})
-    }).then(function(r){
-      if(r.status===204){st.innerHTML="✅ 已触发，正在等待云端完成…";pollGen();}
-      else if(r.status===401||r.status===403){st.textContent="❌ Token 无效或无权限（需 repo 权限）。";}
-      else{st.textContent="⚠️ 返回状态 "+r.status+"，可能已触发或受限，请稍后看本页是否更新。";}
-    }).catch(function(e){
-      var url="https://github.com/"+REPO+"/actions/workflows/"+WF;
-      st.innerHTML="❌ 浏览器跨域(CORS)受限，已自动为你打开 <a href='"+url+"' target='_blank'>Actions 手动触发页</a>，点右上 Run workflow 即可。";
-      try{window.open(url,"_blank");}catch(_){}
-    });
+    const id=Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,"0")).join("");
+    const t0=Date.now();
+    lock(true);quick.replaceChildren();
+    let phase="正在触发",finished=false,shown=false,published=false;
+    const time=()=>Math.floor((Date.now()-t0)/1000);
+    const display=()=>st.textContent=phase+" · "+time()+" 秒";
+    display();
+    const tick=setInterval(display,1000);
+    try{
+      const r=await fetch(api+"actions/workflows/"+WF+"/dispatches",{
+        method:"POST",headers:{Authorization:"Bearer "+tok,Accept:"application/vnd.github+json","Content-Type":"application/json"},
+        body:JSON.stringify({ref:REF,inputs:{refresh_id:id}}),signal:AbortSignal.timeout(15000)
+      });
+      if(!r.ok){phase="触发失败 HTTP "+r.status+"，请检查权限或任务配置";return;}
+      phase="已触发，等待云端启动";
+      let job=null,count=0;
+      async function status(){
+        if(shown)return;
+        if(!job){
+          const data=await get(api+"actions/workflows/"+WF+"/runs?branch=main&event=workflow_dispatch&per_page=10",tok);
+          const found=data.workflow_runs.find(x=>x.display_title==="日报 "+id);
+          if(!found)return;
+          job=found.id;
+        }
+        const j=(await get(api+"actions/runs/"+job+"/jobs",tok)).jobs[0];
+        if(!j||shown)return;
+        const step=j.steps?.find(x=>x.status==="in_progress");
+        if(j.conclusion&&j.conclusion!=="success"&&!j.steps?.some(x=>x.name.startsWith("提交并推送")&&x.conclusion==="success")){
+          phase="任务未完成，请查看运行记录";finished=true;
+        }else phase=step?step.name:j.status==="completed"?"等待仓库同步":"云端运行中";
+      }
+      while(!finished&&time()<240){
+        const pending=[];
+        if(!shown&&count%3===0)pending.push(status().catch(()=>{}));
+        if(!shown&&time()>=12)pending.push(get(api+"contents/docs/refresh.json?ref=main",tok,true).then(d=>{
+          if(d.id!==id)return;
+          result(d);shown=true;phase="结果已到，等待整页发布";
+        }).catch(()=>{}));
+        if(time()>=18)pending.push(get("refresh.json?t="+Date.now()).then(d=>{
+          if(d.id!==id)return;
+          if(!shown)result(d);
+          published=true;finished=true;phase="发布完成，正在打开新日报";
+        }).catch(()=>{}));
+        await Promise.all(pending);
+        if(!finished)await new Promise(resolve=>setTimeout(resolve,3000));
+        count++;
+      }
+      if(!finished)phase=shown?"结果已到，整页发布仍在等待":"等待超时，请查看运行记录";
+    }catch(e){phase="网络异常，请先查看运行记录，避免重复触发";}
+    finally{
+      clearInterval(tick);display();
+      if(published){
+        const u=new URL(location.href);u.searchParams.set("v",id);location.replace(u.href);
+      }else lock(false);
+    }
   }
   window.rfRun=run;
-  window.rfSaveRun=function(){localStorage.setItem("rfGhToken",el("rfToken").value.trim());run();};
+  window.rfSaveRun=function(){
+    try{localStorage.setItem("rfGhToken",el("rfToken").value.trim());}
+    catch(e){st.textContent="无法保存，请选择直接刷新";return;}
+    run();
+  };
+
 })();
 </script>
 """
@@ -6110,6 +6166,8 @@ def main():
                 enter_dev=a.overheat_dev, enter_lead=a.overheat_lead,
                 value_engine=True, live_df=_live,
                 mine_since=_m_since, mine_capital=_m_cap,
+                four_replay=bool(a.a40_output and not a.date and complete_close == str(pivot)
+                                 and complete_close != datetime.now(timezone(timedelta(hours=8))).date().isoformat()),
                 a40_preview=bool(a.a40_output and not a.date and preview_day == str(pivot)
                                  == datetime.now(timezone(timedelta(hours=8))).date().isoformat()),
                 a40_output=(a.a40_output if complete_close == str(pivot)
@@ -6427,6 +6485,20 @@ def main():
             print(f"✗ 状态快照写入失败（页面已生成但 state 未更新，禁止提交）: "
                   f"{type(_e).__name__}: {_e}", file=sys.stderr)
             sys.exit(1)
+
+    if a.state_out and os.getenv("ETF_REFRESH_ID"):
+        # Independent public status. A refresh never loads executable code from the API.
+        view = _p3.get("a40_view") or {}
+        valid = (_snap_state.get("hold_default_ok") and not view.get("four_error")
+                 and view.get("four_targets", {}).get("BASE") == _snap_state.get("hold_default")
+                 and view.get("day") == str(pivot))
+        payload = dict(id=os.environ["ETF_REFRESH_ID"], gen=gen_now, day=str(pivot),
+                       mode="盘中预览" if view.get("preview") else "历史复算" if view.get("replay") else "收盘",
+                       targets=view.get("four_targets") if valid else None,
+                       history=view.get("history") if valid else None, proxy=CASH_PROXY,
+                       names={item.code: item.name for item in snap})
+        with open(os.path.join(_sd, "refresh.json"), "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, allow_nan=False)
 
     if a.feishu:
         md = (f"**ETF 动横阶梯轮动**（锚定 {pivot}，{source}）\n\n"

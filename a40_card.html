@@ -36,7 +36,7 @@
     return '<div>'+title+' · '+state+'<b>'+label(s.target)+'</b>'+action(s)
       +(ok && record.segment_start!==day?'<br>前瞻累计 '+signed((r.forward_nav-1)*100)+'%':'')+'</div>';
   }
-  const info=preview?'盘中快照，不写入收盘前瞻。':ok?
+  const info=d.replay && !ok?'历史复算，仅显示目标。本次不补写前瞻。':preview?'盘中快照，不写入收盘前瞻。':ok?
     (record.missing_sessions?'中间缺 '+esc(record.missing_sessions)+' 个交易日，已重新起算。':'')
     +(record.segment_start===day?'本段首日，尚无区间收益。':'自 '+esc(record.segment_start)+' 起，A40 减正式 '+signed(100*(record.a40.forward_nav-record.baseline.forward_nav))+' 个百分点。')
     :'同日首份前瞻记录缺失或与当前快照不符，暂停展示收益。';

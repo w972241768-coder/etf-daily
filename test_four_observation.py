@@ -60,3 +60,14 @@ class FourTest(unittest.TestCase):
             self.assertIn("盘中预览", page)
             self.assertIn("1.0000", page)
             self.assertEqual(json.loads(next(Path(root).rglob("*.json")).read_text(encoding="utf8")), row)
+
+    def test_same_target_changed_price(self):
+        with TemporaryDirectory() as root, patch.object(fv, "datetime") as clock:
+            clock.now.return_value = datetime(2027, 1, 4, 16, tzinfo=fv.CST)
+            args = (root, "2027-01-04", self.p.iloc[:1].copy(), self.same,
+                    dict(cash_proxy="511010", buy=.0001, sell=.0001), ["X"], "D", "2019-12-31")
+            first = fv.archive(*args)
+            args[2].iat[0,0] += 1
+            with self.assertRaises(ValueError):
+                fv.archive(*args)
+            self.assertEqual(first, json.loads(next(Path(root).rglob("*.json")).read_text()))

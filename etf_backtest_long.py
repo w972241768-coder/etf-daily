@@ -251,6 +251,44 @@ def compute_signal(panel: pd.DataFrame, pool: List[str], i: int,
     return dict(m=m, dev=dev, rank=rank, head=head, second=second, lead=lead)
 
 
+def _signal_batch(panel, pool, start, end, W, MA, allowed):
+    """Compute each column once. Preserve pool order, NaN exclusions and window summation."""
+    if W < 1 or MA < 1 or end > len(panel) or start < 0:
+        return None
+    cols = [c for c in pool if c in panel]
+    if not panel.columns.is_unique or any(panel[c].dtype != np.float64 for c in cols):
+        return None
+    begin = max(start, W, MA-1)
+    rows = [None] * end
+    if begin >= end:
+        return rows
+    momentum = [{} for _ in range(end-begin)]
+    deviations = [{} for _ in range(end-begin)]
+    for code in cols:
+        a = panel[code].to_numpy(copy=False)
+        now, base = a[begin:end], a[begin-W:end-W]
+        valid = ~np.isnan(now) & ~np.isnan(base) & (base != 0)
+        if allowed is not None and code == POWER_ETF:
+            valid &= allowed.to_numpy()[begin:end]
+        windows = np.lib.stride_tricks.sliding_window_view(a[begin-MA+1:end], MA)
+        complete = ~np.isnan(windows).any(axis=1)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            changes = (now / base - 1.) * 100.
+            devs = (now / windows.mean(axis=1) - 1.) * 100.
+        for j in np.flatnonzero(valid):
+            momentum[j][code] = changes[j]
+            if complete[j]:
+                deviations[j][code] = devs[j]
+    for j, m in enumerate(momentum):
+        if m:
+            rank = sorted(m, key=m.get, reverse=True)
+            head = rank[0]
+            second = rank[1] if len(rank)>1 else None
+            rows[begin+j] = dict(m=m, dev=deviations[j], rank=rank, head=head, second=second,
+                                lead=m[head]-m[second] if second else float("nan"))
+    return rows
+
+
 def value_engine_hold(panel: pd.DataFrame, code: str, dates: pd.DatetimeIndex,
                       ma: int = VE_MA, buy_f: float = VE_BUY,
                       sell_f: float = VE_SELL) -> pd.Series:
@@ -617,6 +655,8 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
     gate_days_n = 0                      # 广度闸门生效天数（仅 gate_mask 开启时用）
     gate_trig_n = 0                      # 闸门新致空仓的次数
 
+    if sig_list is None and end_i - start_i >= 100:
+        sig_list = _signal_batch(panel, pool, start_i, end_i, W, MA, allowed if power_dip_b else None)
     for i in range(start_i, end_i):
         sig = (sig_list[i] if sig_list is not None
                else compute_signal(panel, pool, i, W, MA))

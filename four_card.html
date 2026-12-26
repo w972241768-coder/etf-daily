@@ -1,6 +1,7 @@
 <section id="four-forward" aria-label="四版前瞻观察">
 <style>
 #four-forward{margin:14px 0 20px;padding:16px;border:1px solid #8499ab66;border-radius:14px;font:13px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#four-forward .fv-summary{font-weight:650;margin:6px 0;padding:4px 9px;border-left:3px solid #18837b;background:#18837b10}
 #four-forward .fv-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px}
 #four-forward strong{font-size:16px}
 #four-forward .fv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin:12px 0}
@@ -14,11 +15,23 @@
 #four-forward small{font-size:12px;opacity:.85}
 #four-forward summary{cursor:pointer;margin-top:6px}
 @media(max-width:540px){#four-forward{padding:10px}#four-forward .fv-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#four-forward .fv-item{padding:8px;font-size:12px}#four-forward .fv-item strong{font-size:14px}}
+#four-forward .fv-head{margin:12px 0 4px;font-size:14px;font-weight:700}
+#four-forward .fv-table{border:1px solid #8499ab55;border-radius:9px;overflow:hidden}
+#four-forward .fv-line{display:grid;grid-template-columns:0.8fr 1fr 1fr 1.1fr;align-items:center;gap:2px;padding:6px 9px;text-align:right}
+#four-forward .fv-line span:first-child{text-align:left;font-weight:650}
+#four-forward .fv-line:first-child{background:#688caf1f;font-size:12px}
+#four-forward .fv-line:nth-child(2){background:#18837b0e}
+#four-forward .fv-line+.fv-line{border-top:1px solid #8499ab30}
+@media(max-width:400px){#four-forward .fv-line{padding:5px 4px;font-size:12px}#four-forward .fv-line:first-child{font-size:11px}}
 </style>
 <div class="fv-top"><strong>四版前瞻观察</strong><small>__STAMP__</small></div>
-<div>__INFO__</div>
+<div class="fv-summary">__SUMMARY__</div>
 <div class="fv-grid">__TILES__</div>
-<small>仅作观察，执行以正式版为准。大号数字为前瞻净值，差值按同一起点的累计收益计算。</small>
+<div class="fv-head">历史回测</div>__PAST__
+<small>深回撤天数指净值较此前高点回撤至少 10% 的交易日数。</small>
+<div class="fv-head">独立前瞻</div><div>__INFO__</div>__FORWARD__
+<small>超额以百分点计。仅作观察，执行以正式版为准。__TIP__</small>
+<div class="fv-head">前瞻分歧 · 相对正式版</div>__EVENTS__
 <details><summary>查看规则与分歧统计口径</summary>
 N1 在符合条件的普通轮动持仓跌破 MA20 且 20 日涨幅低于 1% 时提前退出。M1 观察连续 3 个符合条件的均线下方交易日。A40 在过热防守前增加下行风险确认。<br>
 四版独立记账，按上一收盘目标计收益，换仓扣双边费用，空仓按国债 ETF 计算。首日不计历史盈亏。上方原 A40 对比保留原观察起点。<br>

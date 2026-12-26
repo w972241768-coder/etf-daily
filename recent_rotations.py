@@ -189,7 +189,7 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                         bench: str = BENCH_CODE, live_df=None,
                         mine_since: Optional[str] = None,
                         mine_capital: Optional[float] = None,
-                        a40_output=None, a40_preview=False) -> Dict:
+                        a40_output=None, a40_preview=False, four_replay=False) -> Dict:
     """复算最近 N 次建议换仓的盈亏。
 
     pool / defensive / 规则参数由调用方（etf_rotation）传入，保证与当日报告同源。
@@ -395,6 +395,7 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                             base_trades=trades, d3_navs=d3["navs"], n_rows=n,
                             hist_end=(str(hist_end.date()) if hasattr(hist_end, "date")
                                       else hist_end),
+                            four_replay=four_replay and str(panel.index[-1].date()) == asof,
                             a40_preview=a40_preview and str(panel.index[-1].date()) == asof,
                             a40_output=a40_output if str(panel.index[-1].date()) == asof else None)
         except Exception as e:                 # noqa: BLE001
@@ -413,7 +414,7 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                              min_def_days=min_def_days, cost=cost, W=W, MA=MA,
                              value_engine=value_engine, asof=asof, base_navs=navs,
                              base_trades=trades, d3_navs=d3["navs"], n_rows=n,
-                             slip=slippage,
+                             slip=slippage, summary_only=True,
                              hist_end=(str(hist_end.date()) if hasattr(hist_end, "date")
                                        else hist_end))
             p3_slip = dict(
@@ -702,7 +703,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
                enter_lead, exit_dev, exit_lead, min_def_days, cost, W, MA,
                value_engine, asof, base_navs, base_trades, d3_navs,
                n_rows: int = 3, hist_end=None, slip: float = 0.0, a40_output=None,
-               a40_preview=False) -> Dict:
+               a40_preview=False, summary_only=False, four_replay=False) -> Dict:
     """「D3 + P3 止盈」叠加组合的影子回测（2026-10-25 用户拍板的现行组合）。
 
     主口径 = 两条**互相独立**的规则叠加（目标持仓优先级 D3 > P3）：
@@ -756,18 +757,30 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
                     # 空仓期持国债（2026-11-01 接入）：已并入上面的 kw，此处不再重复传，
                     #   否则 Python 会因重复关键字参数报 TypeError。
                     **kw)
-    r = bl.backtest(panel, dates, start_i, end_i, pool, defensive, **live_kw)
+    # Only immutable market inputs are shared. Every simulator owns its trading state.
+    table = None
+    if not summary_only and kw["power_dip_b"]:
+        mask = bl.power_allowed(panel) if bl.POWER_ETF in panel else None
+        table = bl._signal_batch(panel, pool, start_i, end_i, W, MA, mask)
+    r = bl.backtest(panel, dates, start_i, end_i, pool, defensive, sig_list=table, **live_kw)
+    if summary_only:
+        # The slippage disclosure never uses the additional comparison portfolios.
+        nav = r["navs"]
+        stats = bl.stats(nav)
+        return dict(final=float(nav.iloc[-1]), total=stats["total"]*100,
+                    mdd=stats["mdd"]*100, calmar=stats["calmar"], trades_n=len(r["trades"]))
     # Only the report reads this snapshot. A preview never writes an observation.
     a40_view = None
-    if a40_output is not None or a40_preview:
+    if a40_output is not None or a40_preview or four_replay:
         try:
             from a40_observation import write_comparison, _safe_decision
             candidate = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
-                                    a40_shadow=True, **live_kw)
+                                    a40_shadow=True, sig_list=table, **live_kw)
             if a40_output is not None:
                 write_comparison(a40_output, asof, panel.iloc[:end_i], r, candidate,
                                  live_kw, pool, defensive)
-            a40_view = dict(day=asof, preview=a40_output is None,
+            a40_view = dict(day=asof, preview=bool(a40_preview and not a40_output),
+                            replay=bool(four_replay and not a40_output and not a40_preview),
                             base=_safe_decision(r["decisions"][asof]),
                             shadow=_safe_decision(candidate["decisions"][asof]),
                             proxy=live_kw["cash_proxy"])
@@ -779,7 +792,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     # 参照：仅 P3（不挂 D3）
     ri = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
                      roc_q=P3_Q, roc_days=P3_DAYS, roc_n=P3_N,
-                     roc_min_periods=P3_MINP, **kw)
+                     roc_min_periods=P3_MINP, sig_list=table, **kw)
     si = bl.stats(ri["navs"])
     # 参照：**D3+P3（不含抄底）** —— 2026-10-31 用户要求。
     #   净值曲线上用它替代「D3 单笔止损」，这样两条线只差「抄底」一个变量，
@@ -787,7 +800,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     rd = bl.backtest(panel, dates, start_i, end_i, pool, defensive,
                      loss_cool=D3_THR, loss_days=D3_DAYS,
                      roc_q=P3_Q, roc_days=P3_DAYS, roc_n=P3_N,
-                     roc_min_periods=P3_MINP, **kw)
+                     roc_min_periods=P3_MINP, sig_list=table, **kw)
     sb = bl.stats(base_navs)         # 现用策略（基线）
     sd = bl.stats(d3_navs)           # D3 单独
 
@@ -1241,14 +1254,14 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     if a40_view and a40_view.get("shadow"):
         try:
             from four_observation import archive, signals
-            targets = signals(panel, dates, start_i, end_i, pool, defensive,
-                              live_kw, r, candidate, asof)
+            targets, history = signals(panel, dates, start_i, end_i, pool, defensive,
+                              live_kw, r, candidate, asof, table)
             if targets["BASE"] != hold:
                 raise ValueError("正式持仓不一致")
             if a40_output is not None:
                 archive(a40_output, asof, panel.iloc[:end_i], targets, live_kw,
                         pool, defensive, str(dates[start_i].date()))
-            a40_view["four_targets"] = targets
+            a40_view.update(four_targets=targets, history=history)
         except Exception as exc:
             a40_view["four_error"] = True
             print(f"::warning::四版观察暂停: {exc}", file=sys.stderr)
