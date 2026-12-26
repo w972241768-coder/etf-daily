@@ -1237,6 +1237,22 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
         prices = panel["561700"].iloc[:end_i]
         power_ok = bool(prices.iloc[-1] > prices.rolling(60).mean().iloc[-1])
 
+    # Isolate the observer from the official result and the original A40 archive.
+    if a40_view and a40_view.get("shadow"):
+        try:
+            from four_observation import archive, signals
+            targets = signals(panel, dates, start_i, end_i, pool, defensive,
+                              live_kw, r, candidate, asof)
+            if targets["BASE"] != hold:
+                raise ValueError("正式持仓不一致")
+            if a40_output is not None:
+                archive(a40_output, asof, panel.iloc[:end_i], targets, live_kw,
+                        pool, defensive, str(dates[start_i].date()))
+            a40_view["four_targets"] = targets
+        except Exception as exc:
+            a40_view["four_error"] = True
+            print(f"::warning::四版观察暂停: {exc}", file=sys.stderr)
+
     return dict(
         power_ok=power_ok,
         decision=r["decisions"].get(asof),

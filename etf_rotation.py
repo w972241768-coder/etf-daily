@@ -3176,7 +3176,13 @@ def _a40_card(recent, pivot, output, snapshot, error):
         data.update(hold=p3.get("hold"), names={s.code: s.name for s in snapshot})
         payload = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
         with open(os.path.join(HERE, "a40_card.html"), encoding="utf-8") as stream:
-            return stream.read().replace("__A40_DATA__", payload)
+            original = stream.read().replace("__A40_DATA__", payload)
+        try:
+            from four_observation import render
+            return original + render(data, output)
+        except Exception as exc:
+            print(f"::warning::四版观察展示失败: {exc}")
+            return original + '<div>四版前瞻暂不可用，正式策略未受影响。</div>'
     except Exception as exc:
         print(f"::warning::A40 展示失败: {exc}")
         return '<div id="a40-compare">A40 对比暂不可用，请查看正式策略。</div>'

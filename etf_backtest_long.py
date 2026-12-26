@@ -487,7 +487,8 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
              # cb_off_force：True 且 scope=both/exit 时防守期内也立即切回轮动（绕过 min_def_days）。
              cb_off: Optional[pd.Series] = None, cb_off_scope: str = "both",
              cb_off_force: bool = False,
-             power_dip_b: bool = False, a40_shadow: bool = False) -> dict:
+             power_dip_b: bool = False, a40_shadow: bool = False,
+             observation_exit=None) -> dict:
     """策略B 状态机 (ROT / DEF)。value_engine=True 时防守期叠加价值引擎择时,
     不满足条件则持币 CASH —— 这会打破策略B「始终满仓」的设计, 属设计变更非缺陷。
 
@@ -1147,6 +1148,14 @@ def backtest(panel: pd.DataFrame, dates: pd.DatetimeIndex, start_i: int, end_i: 
                     + f"空仓期低吸持有({i - dip5_entry_i + 1}/{dip5_hold})"
         # =========================================================
 
+        # Only independent observation runs supply this callback.
+        if observation_exit is not None:
+            target, reason, extra_cool = observation_exit(
+                i, state, eff_head, held, target, reason, entry_px, weak_hold, dip5_code)
+            if extra_cool:
+                cool_until = min(len(dates) - 1, max(cool_until, i + loss_days))
+                cool_days_n += 1
+                cools.append(dict(date=str(dates[i].date()), code=held))
         switched = (target != held)
         if switched:
             c = buy + sell                       # 每次换仓按双边计 (2026 版口径)
