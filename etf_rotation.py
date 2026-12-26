@@ -2313,7 +2313,7 @@ def _hspan_html(span, *, label: str = "近 1 年 MA200 偏离区间",
 IDX_OF_DEF = {"512040": ("931052", "中证国信价值")}
 
 
-def build_index_cmp(df, def_code, ma=200, index_code=None, lookback=500):
+def build_index_cmp(df, def_code, ma=200, index_code=None, lookback=500, *, prefetched=None):
     """基金口径 vs 其跟踪指数口径 的 MA200 偏离对照（防守位区域渲染用）。
 
     两者口径不同，偏离天然不等：
@@ -2340,7 +2340,8 @@ def build_index_cmp(df, def_code, ma=200, index_code=None, lookback=500):
         devf = (sf / maf - 1.0) * 100.0
 
         import online_data as od
-        di = od.fetch_csindex_daily(index_code, beg="2019-01-01")
+        di = (prefetched.result() if prefetched is not None else
+              od.fetch_csindex_daily(index_code, beg="2019-01-01"))
         if di is None or len(di) < ma + 5:
             return None
         si = di.set_index("date")["close"].astype(float).sort_index()
@@ -5941,6 +5942,8 @@ def main():
     adj_note = ("数据为通达信本地 vipdoc 不复权价；ETF 分红日会有约 0.6~0.8pp 的假跳空，"
                 "拆分日（如 588170 于 2026-07-06 每 1 拆 3）更会产生高达 90+pp 的虚假动横跳变 —— "
                 "⚠ 请恢复联网后用在线前复权数据重跑。")
+    index_jobs = {}
+    sh_job = synth_job = None
     if a.csv:
         df = core.load_panel(a.csv)
         source = f"CSV {os.path.basename(a.csv)}"
@@ -5970,7 +5973,28 @@ def main():
         if not a.offline:
             try:
                 import online_data as od
-                res = od.fetch_online([c for c, _n, _r in pool],
+                # Only prefetch independent reference feeds. Trading inputs still
+                # run synchronously through the original fetch/validation path.
+                from concurrent.futures import ThreadPoolExecutor
+                from time import perf_counter
+                def timed(label, fn, *args, **kwargs):
+                    t = perf_counter()
+                    try:
+                        return fn(*args, **kwargs)
+                    finally:
+                        print(f"[timing] {label} {perf_counter()-t:.2f}s", flush=True)
+                refs = ThreadPoolExecutor(max_workers=3)
+                try:
+                    sh_job = refs.submit(timed, "Shanghai", od.fetch_sina_kline_sh000001, datalen=90)
+                    for code in defensive:
+                        if code in IDX_OF_DEF:
+                            index_jobs[code] = refs.submit(timed, "index", od.fetch_csindex_daily,
+                                                          IDX_OF_DEF[code][0], beg="2019-01-01")
+                    if not a.no_synth:
+                        synth_job = refs.submit(timed, "reference", build_synth_med_signal)
+                finally:
+                    refs.shutdown(wait=False)
+                res = timed("ETF", od.fetch_online, [c for c, _n, _r in pool],
                                       cache_tag=(a.date or None))
                 ok_n = int((res["ok"] or "0/0").split("/")[0])
                 codes_ok = set()
@@ -6113,7 +6137,7 @@ def main():
     _bench_live = None
     try:
         import online_data as od
-        _bdf = od.fetch_sina_kline_sh000001(datalen=90)
+        _bdf = sh_job.result() if sh_job is not None else od.fetch_sina_kline_sh000001(datalen=90)
         if _bdf is not None and len(_bdf):
             _bench_live = _bdf
             # ★ 2026-11-02：指数日线在盘中、以及收盘后到 16:00 前后都**没有当日 K 线**
@@ -6211,7 +6235,8 @@ def main():
     # ---- 指数口径对照（防守位 512040 跟踪 中证国信价值 931052）----
     idx = None
     try:
-        idx = build_index_cmp(df, defs[0].code if defs else None)
+        index_code = defs[0].code if defs else None
+        idx = build_index_cmp(df, index_code, prefetched=index_jobs.get(index_code))
     except Exception as e:                      # noqa: BLE001
         info_main.append(f"[IDX] 指数口径对照计算异常: {type(e).__name__}: {e}")
     if idx is None:
@@ -6275,7 +6300,7 @@ def main():
         info_main.append("[参考信号] 离线模式无腾讯行情，本次不展示合成信号")
     else:
         try:
-            synth_ref = build_synth_med_signal()
+            synth_ref = synth_job.result() if synth_job is not None else build_synth_med_signal()
         except Exception as e:                          # noqa: BLE001
             info_main.append(f"[参考信号] 合成信号计算异常: {type(e).__name__}: {e}")
         if synth_ref:
