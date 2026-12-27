@@ -23,8 +23,20 @@ def run_regressions():
         baseline_file = Path(directory) / "production_engine.py"
         url = ("https://raw.githubusercontent.com/w972241768-coder/etf-daily/"
                f"{BASELINE_COMMIT}/etf_backtest_long.py")
-        with urlopen(url, timeout=15) as response:
-            source = response.read(256_000)
+        try:
+            source = subprocess.check_output(["git", "cat-file", "blob", BASELINE_BLOB],
+                                             cwd=repo, stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            # Shallow Actions checkouts normally lack this object.
+            try:
+                with urlopen(url, timeout=10) as response:
+                    source = response.read(256_000)
+            except OSError:
+                import base64
+                api = ("https://api.github.com/repos/w972241768-coder/etf-daily/git/blobs/"
+                       + BASELINE_BLOB)
+                with urlopen(api, timeout=10) as response:
+                    source = base64.b64decode(json.load(response)["content"])
         blob = f"blob {len(source)}\0".encode() + source
         if hashlib.sha1(blob).hexdigest() != BASELINE_BLOB:
             raise ValueError("历史正式引擎文件与锁定提交不符")
@@ -33,7 +45,8 @@ def run_regressions():
                    ETF_REGRESSION_PRICES=str(repo / "tdx_adj_long_2019_2026.csv"))
         # A40 tests are isolated from report generation and notification delivery.
         subprocess.run([sys.executable, "-m", "unittest", "-v",
-                        "test_power_dip_b", "test_switch_open", "test_a40_observation"],
+                        "test_power_dip_b", "test_switch_open", "test_a40_observation",
+                        "test_four_observation", "test_report_guard"],
                        cwd=repo, env=env, timeout=120, check=True)
 
 
@@ -85,7 +98,8 @@ def write_comparison(output, day, panel, baseline, candidate, settings, pool, de
     _atomic_json(root / "latest.json", dict(asof=day, recorded_at=stamp.isoformat(),
                                           source_commit=os.getenv("GITHUB_SHA"),
                                           config=config, **pair))
-    if day <= RESEARCH_CUTOFF or day != stamp.date().isoformat():
+    from market_sessions import coverage, market_phase, sessions_after
+    if day <= RESEARCH_CUTOFF or market_phase(stamp) != (day, "close"):
         return
 
     archive = root / "observations"
@@ -101,7 +115,7 @@ def write_comparison(output, day, panel, baseline, candidate, settings, pool, de
         raise ValueError("前瞻配置已变动，请启用单独的观察版本")
     gap = None
     if previous:
-        gap = int(((panel.index > previous["asof"]) & (panel.index < day)).sum())
+        gap = len(sessions_after(previous["asof"], day)) - 1
         if gap:
             # 缺少中间信号的时段，前瞻累计净值停止连乘。
             previous_for_return = None
@@ -133,5 +147,6 @@ def write_comparison(output, day, panel, baseline, candidate, settings, pool, de
     _atomic_json(path, dict(asof=day, recorded_at=stamp.isoformat(), config=config,
                             source_commit=os.getenv("GITHUB_SHA"),
                             previous_observation=previous["asof"] if previous else None,
+                            coverage=coverage(RESEARCH_CUTOFF, day, [f.stem for f in history] + [day]),
                             missing_sessions=gap, segment_start=segment_start, **current_pair),
                  first_only=True)

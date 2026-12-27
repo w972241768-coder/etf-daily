@@ -520,7 +520,7 @@ def _div_steps_probe(code: str, datalen: int = 260, t0=None):
     try:
         from div_util import steps_from_raw_qfq, plausible
     except Exception:                                # noqa: BLE001
-        return None, "unavailable", None
+        return None, "missing_helper", None
     steps = steps_from_raw_qfq(ks, [raw[k] for k in ks], [q[k] for k in ks])
     # 上限随窗口长度折算（260 根 → 7 个），并做**形态**校验（diff 的唯一值个数必须与台阶数
     # 相称）。双口径不满足加法假设（如 512040 的温和漂移）⇒ 弃用，绝不能把噪声当分红。
@@ -555,7 +555,7 @@ def _post_t0_div_offsets(raw_by, t0_by):
     （code-critic 2026-11-30 实测：物理正确的行情会被抬到 +0.4417%）。
     """
     out, notes = {}, []
-    unavail, implaus, short = [], [], []
+    unavail, implaus, short, missing_helper = [], [], [], []
     for c in [x for x in DIV_CODES if x in t0_by and x in raw_by]:
         # 窗口必须覆盖 T0 之前（T0 距今可能已 >260 根，例如长历史很久没更新）
         _bars = max(260, int((pd.Timestamp.now() - pd.Timestamp(t0_by[c])).days
@@ -563,7 +563,7 @@ def _post_t0_div_offsets(raw_by, t0_by):
         steps, why, pending = _div_steps_probe(c, datalen=min(1600, _bars), t0=t0_by[c])
         if steps is None:
             ({"unavailable": unavail, "implausible": implaus,
-              "short_window": short}.get(why) or unavail).append(c)
+              "short_window": short, "missing_helper": missing_helper}.get(why, unavail)).append(c)
             continue
         if pending is not None:
             notes.append(f"⚠ {c} 今日（{pending[0]:%Y-%m-%d}）盘中有台阶 {pending[1]:g}，"
@@ -582,8 +582,10 @@ def _post_t0_div_offsets(raw_by, t0_by):
                      + "、".join(f"{d:%Y-%m-%d} 除息 {D:g}" for d, D in evs)
                      + "，已按不复权价补回（否则会留下一根假跌幅）")
     # 合并成最多两行，避免同一条网络故障把 info 刷满（腾讯 501 限流时三只会一起失败）
+    if missing_helper:
+        notes.append("⚠ 分红台阶检测组件不可用，未补偿 " + ",".join(missing_helper))
     if unavail:
-        notes.append(f"⚠ 分红台阶检测不可用（腾讯不复权接口 501/不可达）："
+        notes.append(f"⚠ 分红台阶检测不可用（腾讯接口不可用或无有效数据）："
                      f"{','.join(unavail)}；T0 后若这些标的除息，动横会有假跌幅 —— "
                      f"恢复后重跑 fetch_adj_long.py 更新长历史")
     if implaus:
@@ -704,57 +706,53 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
     lastdate = res["lastdate"]
     live = False
     appended = False
+    quote_times = {}
     if live_quote:
         q_ex = (sina_quotes_ex if family == "sina" else tencent_quotes_ex)(codes)
-        q = {c: v["px"] for c, v in q_ex.items() if v.get("px")}
-        qdate = {c: (v.get("date") or "") for c, v in q_ex.items()}
-        # 机制1：交易时段内 + 末根已是今日 → 覆盖为盘中实时
-        if in_session and lastdate == today_str and q:
-            n_upd = 0
-            for c, px in q.items():
-                m_ = (df["code"] == c) & (df["date"] == pd.Timestamp(today_str))
-                if m_.any():
-                    df.loc[m_, "close"] = px * mult.get(c, 1.0)
-                    n_upd += 1
-            if n_upd:
-                live = True
-                info.append(f"[ONLINE] 盘中实时：{_src_label(family)}行情快照覆盖 "
-                            f"{n_upd} 只当日收盘价")
-        if in_session and lastdate == today_str:
-            live = True
-        # 机制2：收盘后空窗期（末根仍非今日，但已开盘）→ 用快照补今日K线，需快照日期==今日
-        bj_hm = bj.hour * 60 + bj.minute
-        market_opened = (bj.weekday() < 5 and bj_hm >= 9 * 60 + 25)
-        if (not live) and lastdate != today_str and market_opened and q_ex:
-            new_rows, n_upd = [], 0
+        # Validate each instrument independently. Partial K-line rollovers are normal.
+        import math
+        from datetime import datetime
+        # The network request itself can span a quote update.
+        _, received = _trade_session_now()
+        live = in_session and lastdate == today_str
+        today = pd.Timestamp(today_str)
+        new_rows = []
+        if bj.weekday() < 5 and (bj.hour, bj.minute) >= (9, 25):
             for c in codes:
-                v = q_ex.get(c)
-                if not v or qdate.get(c) != today_str:
+                v = q_ex.get(c) or {}
+                if v.get("date") != today_str:
                     continue
-                px = float(v["px"])
-                if not (px == px and px > 0):
+                try:
+                    tm = str(v["time"]).replace(":", "")
+                    if len(tm) != 6 or not tm.isdigit():
+                        continue
+                    at = datetime.strptime(tm, "%H%M%S").time()
+                    px = float(v["px"])
+                except (KeyError, TypeError, ValueError):
                     continue
-                fc = mult.get(c, 1.0)
-                m_ = (df["code"] == c) & (df["date"] == pd.Timestamp(today_str))
-                if m_.any():
-                    df.loc[m_, "close"] = px * fc
+                if not math.isfinite(px) or px <= 0 or tm < "092500" or at > received.time():
+                    continue
+                mask = (df["code"] == c) & (df["date"] == today)
+                # After the close prefer the published daily candle. A fallback
+                # must carry a closing timestamp, never a pre-close quote.
+                if not in_session and (tm < "150000" or mask.any()):
+                    continue
+                if mask.any():
+                    df.loc[mask, "close"] = px * mult[c]
                 else:
-                    new_rows.append((pd.Timestamp(today_str), c, px * fc))
-                n_upd += 1
-            if new_rows:
-                df = pd.concat([df, pd.DataFrame(new_rows,
-                                                 columns=["date", "code", "close"])],
-                               ignore_index=True)
-            if n_upd:
-                lastdate = today_str
-                if in_session:
-                    live = True
-                    info.append(f"[ONLINE] 盘中实时：{_src_label(family)}日线尚未生成当日K线，"
-                                f"已用行情快照最新价补 {n_upd} 只标的的当日K线")
-                else:
-                    appended = True
-                    info.append(f"[ONLINE] 收盘后空窗期补全：{_src_label(family)}日线尚未发布当日K线，"
-                                f"已用行情快照收盘价补 {n_upd} 只标的的当日K线")
+                    new_rows.append((today, c, px * mult[c]))
+                quote_times[c] = tm
+        if new_rows:
+            df = pd.concat([df, pd.DataFrame(new_rows, columns=["date", "code", "close"])],
+                           ignore_index=True)
+        if quote_times:
+            lastdate = today_str
+            live, appended = in_session, not in_session
+            info.append(f"[ONLINE] {len(quote_times)} 只使用已核验的"
+                        + ("盘中快照" if live else "收盘快照"))
+    if adj_end:
+        age = (pd.Timestamp(lastdate) - pd.Timestamp(str(adj_end))).days
+        info.append(f"[ONLINE] 前复权基准 {adj_end}，与行情相隔 {age} 个自然日")
 
     # ---- T0 后分红补偿：所有写价动作（含快照/补K线）都完成后统一施加 ----
     if div_off:
@@ -783,7 +781,8 @@ def fetch_online(codes, *, adj_csv=None, datalen: int = KLINE_BARS,
     src = (f"{_src_label(family)} 日线(在线, 前复权校正, {'盘中实时' if live else ('已收盘·快照补全' if appended else '已收盘')})"
            if base else f"{_src_label(family)} 日线(在线, 原始口径)")
     return dict(df=df, ok=res["ok"], fails=res["fails"], src=src, live=live,
-                lastdate=lastdate, factors=factors, info=info)
+                lastdate=lastdate, factors=factors, info=info, aligned=sorted(t0_by),
+                quote_times=quote_times, adj_end=adj_end)
 
 
 def load_cache(tag=None):

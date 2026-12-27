@@ -189,7 +189,7 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
                         bench: str = BENCH_CODE, live_df=None,
                         mine_since: Optional[str] = None,
                         mine_capital: Optional[float] = None,
-                        a40_output=None, a40_preview=False, four_replay=False) -> Dict:
+                        a40_output=None, a40_preview=False, four_replay=False, required_codes=None) -> Dict:
     """复算最近 N 次建议换仓的盈亏。
 
     pool / defensive / 规则参数由调用方（etf_rotation）传入，保证与当日报告同源。
@@ -209,6 +209,9 @@ def recent_rotation_pnl(*, pool: List[str], defensive: Optional[str], n: int = 3
         return dict(error=f"长历史 CSV 读取失败（{type(e).__name__}: {e}）")
     hist_end = panel.index.max()
     panel, ext_note = _extend_panel(panel, live_df, pivot)
+    if required_codes:
+        from report_guard import check_panel
+        check_panel(panel, required_codes, hist_end, pivot)
     dates = panel.index
 
     # 终点：不超过锚定日（报告可能用了更新的 TDX/实时数据，长历史未必同步）

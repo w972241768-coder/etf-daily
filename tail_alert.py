@@ -42,7 +42,7 @@ def calculate(frame, today):
         raise ValueError('当日行情不完整')
     # The report-only US benchmark is unnecessary here.
     with patch.object(od, "fetch_us_index", return_value=None):
-        result = rr.recent_rotation_pnl(pool=pool, defensive=defense[0], live_df=frame, pivot=today)
+        result = rr.recent_rotation_pnl(pool=pool, defensive=defense[0], live_df=frame, pivot=today, required_codes=required)
     p = result.get('p3') or {}
     if not p.get('ok') or result.get('asof') != today or not p.get('hold'):
         raise ValueError('主口径未更新')

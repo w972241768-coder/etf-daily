@@ -272,6 +272,9 @@ def main():
         return 2
 
     old = load_json(a.prev) if a.prev else load_prev_from_git(a.prev_ref)
+    if old == new:
+        print("[notify] 正式状态未更新，跳过提醒")
+        return 0
     if not old:
         print(f"[notify] 无上一版快照（首次运行）→ 仅建立基线，不提醒。asof={new.get('asof')}")
         return 0

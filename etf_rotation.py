@@ -5792,6 +5792,7 @@ box-shadow:0 3px 10px rgba(61,87,229,.38)}
       div.textContent=msg;
       quick.appendChild(div);
     }
+    if(d.blocked){line(d.message);return;}
     line(d.day+" · "+d.mode+" · 本次刷新");
     if(!d.targets||!d.history){line("四版数据未通过核验，请等待整页更新。");return;}
     line("目标 / 历史净值 / 最大回撤");
@@ -5918,6 +5919,20 @@ def main():
     ap.add_argument("--state-out", default=None,
                     help="同时输出状态快照 JSON（供「仅换仓/触发日提醒」比对用）")
     a = ap.parse_args()
+    from report_guard import blocked, fetch_checked, record_preview, check_panel, Unverified
+    from pathlib import Path
+    def now_cst():
+        return datetime.now(timezone(timedelta(hours=8)))
+
+    def pause(reason):
+        if not (a.out and a.state_out and os.getenv("ETF_REFRESH_ID")):
+            raise SystemExit(f"本次停止生成，保留原报告。{reason}")
+        blocked(a.out, a.state_out, reason, os.environ["ETF_REFRESH_ID"], now_cst())
+
+    guarded = not (a.csv or a.offline or a.date)
+    phase, required = None, None
+    if os.getenv("GITHUB_ACTIONS") == "true" and a.state_out and (not guarded or a.no_recent):
+        raise SystemExit("离线及指定日期复算不可发布正式状态")
     # A40 仅用于观察卡，不进入正式持仓和通知。
     a40_error = ""
     if (os.getenv("GITHUB_ACTIONS") == "true"
@@ -5994,14 +6009,30 @@ def main():
                         synth_job = refs.submit(timed, "reference", build_synth_med_signal)
                 finally:
                     refs.shutdown(wait=False)
-                res = timed("ETF", od.fetch_online, [c for c, _n, _r in pool],
-                                      cache_tag=(a.date or None))
-                ok_n = int((res["ok"] or "0/0").split("/")[0])
-                codes_ok = set()
+                def fetch():
+                    return timed("ETF", od.fetch_online, [c for c, _n, _r in pool],
+                                 cache_tag=(a.date or None))
+                if guarded:
+                    import recent_rotations as rr_mod
+                    main_pool = [c for c, _, role in pool if not role]
+                    required = set(main_pool) | defensive | {CASH_PROXY}
+                    if (len(main_pool) != 9 or len(required) != 11 or defensive != {"512040"}
+                            or {c for c, _, role in pool if role == "cash"} != {CASH_PROXY}
+                            or len({c for c, _, _ in pool}) != len(pool)):
+                        return pause("正式池配置不完整")
+                    hist_path, _ = rr_mod.find_adj_csv()
+                    hist = bl.read_panel(hist_path)
+
+                    def preflight(frame, day):
+                        joined, _ = rr_mod._extend_panel(hist, frame, day)
+                        check_panel(joined, required, hist.index.max(), day)
+
+                    res = fetch_checked(fetch, pool, now_cst, a.window, preflight)
+                    phase = res["phase"]
+                else:
+                    res = fetch()
                 if res["df"] is not None:
                     codes_ok = set(res["df"]["code"].unique())
-                def_ok = (not _def_codes) or _def_codes <= codes_ok
-                if res["df"] is not None and ok_n >= max(2, int(0.9 * len(pool))) and def_ok:
                     meta = pd.DataFrame(
                         [(c, n, r) for c, n, r in pool],
                         columns=["code", "name", "role"])
@@ -6010,10 +6041,7 @@ def main():
                     source = res["src"]
                     live_on = True
                     if res["live"]:
-                        preview_rows = df.loc[pd.to_datetime(df["date"]) == pd.Timestamp(res["lastdate"])]
-                        valid = np.isfinite(preview_rows["close"]) & (preview_rows["close"] > 0)
-                        if set(c for c, _, _ in pool) <= set(preview_rows.loc[valid, "code"]):
-                            preview_day = str(res["lastdate"])[:10]
+                        preview_day = str(res["lastdate"])[:10]
                         live_txt = (
                             f"⚡ <b>盘中实时数据</b>（未收盘）　数据源 <b>{source}</b>"
                             f"　｜　最后一根 = <b>{res['lastdate']}</b> 盘中快照"
@@ -6021,16 +6049,16 @@ def main():
                             f"。⚠ <b>价格为盘中快照、非收盘价</b>，动横与信号会随盘中波动；"
                             f"收盘后请再跑一次以收盘价复算。")
                     else:
-                        quote_day = pd.Timestamp(res["lastdate"])
-                        quotes = df.loc[pd.to_datetime(df["date"]) == quote_day]
-                        closes = set(quotes.loc[np.isfinite(quotes["close"]) & (quotes["close"] > 0), "code"])
-                        if set(c for c, _, _ in pool) <= closes:
-                            complete_close = str(res["lastdate"])[:10]
+                        complete_close = str(res["lastdate"])[:10]
                         live_txt = (
                             f"✓ <b>在线前复权数据</b>　数据源 <b>{source}</b>"
                             f"　｜　数据截至 <b>{res['lastdate']}</b>（已收盘/非交易时段）"
-                            f"　｜　成功 {res['ok']} 只。分红与拆分已按前复权还原，无除权假跳空。"
+                            f"　｜　成功 {res['ok']} 只。复权校验详见数据体检。"
                             + (f"　｜　近期事件校正: {_adj_ev}" if (_adj_ev := _fmt_factors(res)) else ""))
+                    if res.get("skipped"):
+                        live_txt += "　｜　⚠ 观察池已跳过 " + html.escape("、".join(res["skipped"]))
+                    if res.get("adj_end"):
+                        live_txt += "　｜　复权基准 " + html.escape(str(res["adj_end"]))
                     info.extend(res["info"])
                     _sub = res["df"].groupby("code")
                     for c, n, r in pool:
@@ -6044,18 +6072,15 @@ def main():
                     info.insert(0, f"[SRC] {source} ｜ 池: {os.path.basename(pool_path)} "
                                    f"({len(pool)} 只 = 主选池 {len(pool) - n_watch} 只 + "
                                    f"备选观察池 {n_watch} 只)")
-                    adj_note = ("数据为新浪财经在线日线：原始为不复权价，已用已核验长历史（tdx_adj_long）"
-                                "的复权因子 F = 不复权(T0)/前复权(T0) 整体校正到前复权口径；"
-                                "ETF 分红与拆分均已还原，不存在除权假跳空。"
-                                "只要 T0（长历史最新日）之后没有新的分红/拆分，结果与严格前复权一致；"
-                                "有新事件时脚本会明确提示。")
+                    adj_note = "在线日线按长历史共同日对齐，基准日后的分红与拆分校验情况见数据体检。"
                 else:
-                    why = (f"在线取数不完整（{res['ok']}），"
-                           + (f"失败: {','.join(res['fails'])}" if res["fails"] else "数据为空")
-                           + ("；且防守位未取到" if not def_ok else ""))
+                    why = f"在线取数不完整（{res['ok']}）"
                     info.append(f"[ONLINE] {why} → 回退本地通达信（不复权）")
                     live_err = f"在线前复权取数不完整（{res['ok']}）→ 已回退本地通达信不复权数据"
             except Exception as e:                     # noqa: BLE001
+                if guarded:
+                    print(f"[ONLINE] {type(e).__name__}: {e}", file=sys.stderr)
+                    return pause(str(e) if isinstance(e, Unverified) else "行情校验异常，请检查运行记录")
                 info.append(f"[ONLINE] 在线取数异常（{type(e).__name__}: {e}）"
                             f" → 回退本地通达信（不复权）")
                 live_err = f"在线取数异常（{type(e).__name__}: {e}）→ 已回退本地通达信不复权数据"
@@ -6109,7 +6134,8 @@ def main():
     if a.date:
         pivot = a.date
     else:
-        last = df.groupby("code")["date"].max()
+        anchor = df[df.code.isin(required)] if required else df
+        last = anchor.groupby("code")["date"].max()
         pivot = last.min().strftime("%Y-%m-%d")
         if last.max() != last.min():
             info.append(f"[ANCHOR] 各标的最新日不一致(最新 {last.max():%Y-%m-%d}), "
@@ -6120,6 +6146,8 @@ def main():
     snap = core.build_snapshot(df, pivot, W, defensive)
     # ★ 主选池 / 备选观察池 分组（唯一入口 core.split_pools）
     ranked, defs, watched = core.split_pools(snap)
+    if required and ({r.code for r in ranked} != set(main_pool) or len(ranked) != len(main_pool)):
+        return pause("主轮动池不完整")
     if not ranked:
         raise SystemExit("主选池排名为空, 请检查标的池与 --defensive 设置。")
     snap_main = ranked + defs
@@ -6183,7 +6211,9 @@ def main():
             except Exception as _e:                 # noqa: BLE001
                 info.append(f"[MINE] my_since.json 读取失败: {type(_e).__name__}: {_e}")
             recent = rr_mod.recent_rotation_pnl(
-                pool=[r.code for r in ranked], defensive=next(iter(defensive), None),
+                # Membership was checked above. Keep the original tie-breaking order.
+                pool=[r.code for r in ranked],
+                required_codes=required, defensive=next(iter(defensive), None),
                 n=a.recent_n, pivot=pivot, cost=a.recent_cost,
                 slippage=a.recent_slip_bp / 10000.0,
                 W=W, MA=W, sticky=a.sticky_lead,
@@ -6201,6 +6231,12 @@ def main():
             recent = dict(error=f"复算异常（{type(e).__name__}: {e}）", n=a.recent_n)
             info.append(f"[RECENT] 近期换仓复盘失败: {e}")
 
+    if guarded and not a.no_recent:
+        p3 = (recent or {}).get("p3") or {}
+        if (not p3.get("ok") or (recent or {}).get("asof") != pivot
+                or p3.get("hold") not in required | {"CASH"}):
+            print("[RECENT]", (recent or {}).get("error"), file=sys.stderr)
+            return pause("正式引擎未能核验目标及日期")
     # 历史引擎始终保留完整轮动池，仅对今天排名应用今日资格。
     power_ok = ((recent or {}).get("p3") or {}).get("power_ok")
     if power_ok is False:
@@ -6356,7 +6392,7 @@ def main():
         vol_map = {}
         info_main.append(f"[波动] 波动率快照计算异常: {type(e).__name__}: {e}")
 
-    gen_now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    gen_now = now_cst().strftime("%Y-%m-%d %H:%M")
     html_doc = render_html(
         pivot=pivot, window=W, sticky=a.sticky_lead, defensive=defensive, snap=snap_main,
         ranked=ranked, cols=cols, steps=steps, swap_days=swap_days, tie_days=tie_days,
@@ -6393,8 +6429,10 @@ def main():
         print("⚠ 数据可能不是最新: " + _re.sub(r"<[^>]+>", "", fresh_txt))
     else:
         print(f"[数据] {source} ｜ 最新交易日 {pivot}")
-    print(f"今日目标: {head1.code} {head1.name}  现价 {head1.close:.3f} "
+    print(f"动横头名（非正式目标）: {head1.code} {head1.name}  现价 {head1.close:.3f} "
           f"(今日 {head1.chg1:+.2f}%)  动横{W} {head1.momentum[W]:+.2f}%")
+    if guarded and not a.no_recent:
+        print(f"主口径（{phase}）: {p3['hold']}")
     print(f"次名 {head2.code if head2 else '-'}  领先 {lead:+.2f}pp ｜ "
           f"乖离 {head1.dev:+.2f}% ｜ {'★过热熔断' if overheated else '未过热'}")
     print(f"换仓: {len(swap_days)} 次 (粘性带抹平 {tie_days} 列)")
@@ -6481,10 +6519,18 @@ def main():
             _sd = os.path.dirname(os.path.abspath(a.state_out))
             if _sd:
                 os.makedirs(_sd, exist_ok=True)
-            with open(a.state_out, "w", encoding="utf-8", newline="\n") as _f:
-                json.dump(_snap_state, _f, ensure_ascii=False, indent=1,
-                          sort_keys=True, default=str)
-            print(f"状态快照: {a.state_out}")
+            # Intraday and historical pages cannot move the notification baseline.
+            export_only = phase is None and not os.getenv("ETF_REFRESH_ID")
+            if (phase == "close" or export_only) and _snap_state["hold_default_ok"]:
+                from a40_observation import _atomic_json
+                _atomic_json(Path(a.state_out), _snap_state)
+                print(f"状态快照: {a.state_out}")
+            if phase in ("preview", "close") and _snap_state["hold_default_ok"]:
+                try:
+                    record_preview(_sd, str(pivot), phase, _snap_state["hold_default"],
+                                   res.get("quote_times", {}), required)
+                except Exception as exc:
+                    print(f"::warning::预览对照记录失败 {exc}")
             # 🔴 2026-12-01 修（审计 P0-1）：页面 ↔ state 对账自检。
             #   审计发现旧页面 9.9044 / −33.42% / 277 笔，用任何「代码 × 数据 × 成本」
             #   组合都复现不出来；根因是页面链路 --recent-cost 用 0.002（单边千1），
@@ -6518,14 +6564,14 @@ def main():
                  and view.get("four_targets", {}).get("BASE") == _snap_state.get("hold_default")
                  and view.get("day") == str(pivot))
         payload = dict(id=os.environ["ETF_REFRESH_ID"], gen=gen_now, day=str(pivot),
-                       mode="盘中预览" if view.get("preview") else "历史复算" if view.get("replay") else "收盘",
+                       mode="盘中预览" if phase == "preview" else "历史复算" if phase == "replay" else "收盘",
                        targets=view.get("four_targets") if valid else None,
                        history=view.get("history") if valid else None, proxy=CASH_PROXY,
                        names={item.code: item.name for item in snap})
         with open(os.path.join(_sd, "refresh.json"), "w", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False, allow_nan=False)
 
-    if a.feishu:
+    if a.feishu and phase == "close":
         md = (f"**ETF 动横阶梯轮动**（锚定 {pivot}，{source}）\n\n"
               f"- 今日目标：**{head1.code} {head1.name}** 现价 {head1.close:.3f}"
               f"（今日 {head1.chg1:+.2f}%）动横{W} {head1.momentum[W]:+.2f}%\n"

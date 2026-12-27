@@ -7,6 +7,8 @@ from itertools import combinations
 from pathlib import Path
 
 from a40_observation import _atomic_json
+from market_sessions import coverage, market_phase, sessions_after, is_session
+from datetime import date
 
 VERSIONS = ("BASE", "N1", "M1", "A40")
 CUTOFF = "2026-12-25"
@@ -78,7 +80,9 @@ def advance(day, targets, prices, config, last=None):
         raise ValueError("行情日期不符")
     if last and (day <= last["asof"] or last["config"] != config):
         raise ValueError("日期或观察配置异常")
-    gap = len(prices) - 2 - prices.index.get_loc(last["asof"]) if last else 0
+    if not is_session(date.fromisoformat(day)):
+        raise ValueError("非交易日")
+    gap = len(sessions_after(last["asof"], day)) - 1 if last else 0
     prior = None if gap else last
     row = dict(asof=day, config=config, targets=targets, previous=last and last["asof"],
                start=prior["start"] if prior else day, gap=gap, stats={}, pairs={},
@@ -126,7 +130,7 @@ def advance(day, targets, prices, config, last=None):
 
 def archive(root, day, panel, targets, settings, pool, defensive, start):
     stamp = datetime.now(CST)
-    if day <= CUTOFF or day != stamp.date().isoformat() or stamp.hour < 15:
+    if day <= CUTOFF or market_phase(stamp) != (day, "close"):
         raise ValueError("仅记录当日正式收盘")
     directory = Path(root) / "four"
     directory.mkdir(exist_ok=True, parents=True)
@@ -143,6 +147,7 @@ def archive(root, day, panel, targets, settings, pool, defensive, start):
         prior = json.loads(files[-2].read_text(encoding="utf-8")) if len(files)>1 else None
     row = advance(day, targets, panel, cfg, prior)
     if not duplicate:
+        row["coverage"] = coverage(CUTOFF, day, [f.stem for f in files] + [day])
         row.update(recorded_at=stamp.isoformat(), source_commit=os.getenv("GITHUB_SHA"))
         _atomic_json(path, row, first_only=True)
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -215,6 +220,11 @@ def render(data, output):
         info = f'净值区间 {row["start"]} 至 {row["asof"]} · {row["sessions"]} 次收盘记录'
         if row["previous"] and row["start"] == row["asof"]:
             info += f' · 缺 {row["gap"]} 个交易日，已重新起算'
+    if row and row.get("coverage"):
+        audit = row["coverage"]
+        info += f' · 前瞻实记 {audit["actual"]}/{audit["expected"]} 日'
+        if audit["missing"]:
+            info += " · 未归档 " + escape("、".join(audit["missing"])) + "（原因未确认，未补录）"
     if data.get("four_error"):
         info += " · 本次核验未通过，请检查行情和归档，仅展示已有记录"
     elif not preview and row and day != row["asof"]:

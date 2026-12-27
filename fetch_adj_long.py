@@ -21,6 +21,7 @@
 长表列: code,date,open,high,low,close   (date=YYYYMMDD)
 """
 import csv
+from datetime import date
 import json
 import os
 import sys
@@ -159,10 +160,12 @@ def _mk_segments(beg: str, end_year: int = 2026):
         b = beg if y == y0 else f"{y}-01-01"
         out.append((b, f"{y + 2}-12-31"))
         y += 2
+    if not out or int(out[-1][1][:4]) < end_year:
+        out.append((f"{end_year}-01-01" if out else beg, f"{end_year}-12-31"))
     return out
 
 
-SEGMENTS = _mk_segments(_ADJ_BEG)
+SEGMENTS = _mk_segments(_ADJ_BEG, max(2026, date.today().year))
 
 
 def _seg_rows(mkt: str, code: str, beg: str, end: str, tries: int = 4, qfq: bool = True):
@@ -222,7 +225,7 @@ def verify_div(code: str, mkt: str, rows_q, table):
          新分红只可能出现在尾部，改为**只取最近 3 年**一段，请求数 3 只 × 1 = 3。
     """
     import pandas as pd
-    from div_util import steps_from_raw_qfq, compare_with_table, plausible
+    from history_div_util import steps_from_raw_qfq, compare_with_table, plausible
     raw, errs = _fetch_raw_recent(mkt, code)
     if not raw:
         print(f"[WARN] {code} 不复权取数失败（{errs}），无法核验分红表", flush=True)
@@ -289,7 +292,7 @@ def fetch(code: str, mkt: str):
 
 def main():
     import pandas as pd
-    from div_util import fmt_snippet
+    from history_div_util import fmt_snippet
     allrows, report = [], []
     div_new, div_miss = {}, {}
     _MISS_DIV.clear()                    # 防止同进程多次调用时重复打印（data-critic m2）
@@ -395,6 +398,10 @@ def main():
             w.writerows(allrows)
             fh.flush()
             os.fsync(fh.fileno())
+        production = os.path.join(HERE, "tdx_adj_long_2019_2026.csv")
+        if os.path.exists(OUT) and os.path.exists(production) and os.path.samefile(OUT, production):
+            from history_check import verify_replacement
+            verify_replacement(OUT, tmp)
         os.replace(tmp, OUT)
     except Exception as e:                     # noqa: BLE001
         print(f"[ABORT] 写入失败，生产文件未改动: {e}", flush=True)
