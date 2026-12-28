@@ -702,6 +702,80 @@ def _win_stats(r, navs) -> Dict:
     )
 
 
+def _next_position(panel, start_i, pool, defensive, live_kw, official, asof):
+    """panel ends at the real close. Re-run the production simulator in isolation."""
+    from market_sessions import is_session
+
+    anchor = panel.index[-1]
+    if str(anchor.date()) != asof or not is_session(anchor.date()):
+        raise ValueError("预演锚定日不一致")
+    required = list(dict.fromkeys([*pool, defensive, live_kw.get("cash_proxy")]))
+    tail = panel[[c for c in required if c]].tail(5)
+    if len(tail) != 5 or not (np.isfinite(tail) & (tail > 0)).all().all():
+        raise ValueError("预演价格缺失")
+    day = anchor + pd.Timedelta(days=1)
+    while not is_session(day.date()):
+        day += pd.Timedelta(days=1)
+    when = str(day.date())
+    # The loop excludes its final row. Evaluate exactly one new session.
+    pad = panel.iloc[[-1, -1]].copy()
+    pad.index = [day, day + pd.Timedelta(days=1)]
+    sim = pd.concat([panel, pad])
+    replay = bl.backtest(sim, sim.index, start_i, len(sim)-1, pool, defensive, **live_kw)
+    today = official["decisions"][asof]
+    check = replay["decisions"][asof]
+    future = replay["decisions"][when]
+    if (not pd.Series(today).equals(pd.Series(check))
+            or replay["dip5_state"][-2] != official["dip5_state"][-1]
+            or future["previous"] != today["target"]):
+        raise ValueError("预演与正式策略未对齐")
+
+    prev, now, target = today["previous"], today["target"], future["target"]
+    _, dip, age, limit = replay["dip5_state"][-1]
+    reasons = []
+    if replay["dip5_log"] and replay["dip5_log"][-1]["exit_date"] == when:
+        why = replay["dip5_log"][-1]["why"].replace("满N日", f"满{limit}日")
+        reasons.append(f"低吸退出（{why}）")
+    if dip:
+        reasons.append(f"低吸{'新开' if age == 1 else '续持'} · 第 {age}/{limit} 天")
+    for key, size, label in (("cools", "loss_days", "D3 止损冷却"),
+                             ("roc_cools", "roc_days", "P3 止盈冷却")):
+        if replay[key]:
+            elapsed = len(panel) - sim.index.get_loc(pd.Timestamp(replay[key][-1]["date"]))
+            if elapsed < live_kw[size]:
+                reasons.append(f"{label}第 {elapsed+1}/{live_kw[size]} 天")
+    if replay.get("weak_hold") and replay["weak_hold"] == target:
+        reasons.append("全池转弱抄底")
+    if not dip and target != "CASH":
+        reasons.append("防守" if future["state"] != "ROT" else "动量轮动")
+    elif target == "CASH" and not reasons:
+        reasons.append("未触发入场，维持空仓" if now == "CASH" else "切换至空仓")
+    info = dict(asof=asof, day=when, previous=prev, today=now, target=target,
+                proxy=live_kw["cash_proxy"], head=future["effective_head"],
+                reason=" · ".join(reasons), roundtrip=prev != now and target == prev,
+                dip=dip, age=age)
+    _, held_dip, days, _ = official["dip5_state"][-1]
+    if held_dip and live_kw["dip5_stop_pct"] and not live_kw["dip5_hard"]:
+        info["stop"] = float(panel[held_dip].iloc[-days]) * (1-live_kw["dip5_stop_pct"])
+
+    # Show the weakest eligible price even if the portfolio cannot open a dip.
+    threshold = live_kw["dip5_thr"]
+    if threshold is not None:
+        prices = sim[pool].iloc[:-1]
+        roc = (prices.iloc[-1] / prices.iloc[-6] - 1) * 100
+        if live_kw["power_dip_b"] and bl.POWER_ETF in pool and not bl.power_allowed(prices).iloc[-1]:
+            roc = roc.drop(bl.POWER_ETF)
+        if not roc.empty:
+            raw = roc.idxmin()
+            price = float(prices[raw].iloc[-1])
+            line = float(prices[raw].iloc[-6]) * (1+threshold/100)
+            info.update(raw=raw, roc=float(roc[raw]), line=line, price=price,
+                        threshold=threshold, hit=bool(roc[raw] <= threshold),
+                        opened=bool(dip and age == 1))
+    return info
+
+
+
 def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_dev,
                enter_lead, exit_dev, exit_lead, min_def_days, cost, W, MA,
                value_engine, asof, base_navs, base_trades, d3_navs,
@@ -772,6 +846,12 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
         stats = bl.stats(nav)
         return dict(final=float(nav.iloc[-1]), total=stats["total"]*100,
                     mdd=stats["mdd"]*100, calmar=stats["calmar"], trades_n=len(r["trades"]))
+    next_position = None
+    try:
+        next_position = _next_position(panel.iloc[:end_i], start_i, pool, defensive,
+                                       live_kw, r, asof)
+    except Exception as exc:
+        print(f"::warning::次日预演暂停: {exc}", file=sys.stderr)
     # Only the report reads this snapshot. A preview never writes an observation.
     a40_view = None
     if a40_output is not None or a40_preview or four_replay:
@@ -1272,7 +1352,7 @@ def _p3_shadow(panel, dates, start_i, end_i, pool, defensive, *, sticky, enter_d
     return dict(
         power_ok=power_ok,
         decision=r["decisions"].get(asof),
-        a40_view=a40_view,
+        a40_view=a40_view, next_position=next_position,
         ok=True, q=P3_Q, days=P3_DAYS, n=P3_N,
         final=float(navs.iloc[-1]),
         total=st["total"] * 100, mdd=st["mdd"] * 100,
