@@ -1,7 +1,7 @@
 {
-  "asof": "2026-12-24",
-  "recorded_at": "2026-12-24T17:02:40.875300+08:00",
-  "source_commit": "91012ae57f7aca3830911861a4d87c0e0905a998",
+  "asof": "2026-12-28",
+  "recorded_at": "2026-12-28T15:55:39.213307+08:00",
+  "source_commit": "0014ed72da36cf6a28d8d84348a60ea4b5078568",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
@@ -58,19 +58,19 @@
   "baseline": {
     "current": {
       "target": "588170",
-      "previous": "588170",
+      "previous": "CASH",
       "state": "ROT",
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
-      "raw_head": "588170",
-      "effective_head": "588170",
-      "lead": 11.0555995251286,
-      "dev": -6.785556187946639,
+      "raw_head": "513100",
+      "effective_head": "513100",
+      "lead": 3.068266938080033,
+      "dev": 2.671409639394584,
       "a40_recent": null,
       "a40_previous": null,
       "a40_confirmed": null,
-      "nav_at_close": 27.66697323660669
+      "nav_at_close": 26.363502563300866
     },
     "trades": [
       {
@@ -3908,6 +3908,34 @@
         "m_head": 12.18,
         "dev": 4.82,
         "nav": 30.069533
+      },
+      {
+        "date": "2026-12-25",
+        "frm": "588170",
+        "to": "CASH",
+        "frm_name": "科创半导体ETF华夏",
+        "to_name": "511010 国债(空仓)",
+        "state": "ROT",
+        "reason": "池内头名变更(粘性带外)",
+        "tie": false,
+        "lead": 6.39,
+        "m_head": 6.69,
+        "dev": 4.69,
+        "nav": 26.347803
+      },
+      {
+        "date": "2026-12-28",
+        "frm": "CASH",
+        "to": "588170",
+        "frm_name": "511010 国债(空仓)",
+        "to_name": "科创半导体ETF华夏",
+        "state": "ROT",
+        "reason": "空仓期低吸(roc5 -13.0%)",
+        "tie": false,
+        "lead": 3.07,
+        "m_head": 2.13,
+        "dev": 2.67,
+        "nav": 26.363503
       }
     ],
     "daily": {
@@ -30998,6 +31026,38 @@
         "a40_previous": null,
         "a40_confirmed": null,
         "nav_at_close": 27.66697323660669
+      },
+      "2026-12-25": {
+        "target": "CASH",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 6.389179085914898,
+        "dev": 4.689863842662634,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 26.347802943087487
+      },
+      "2026-12-28": {
+        "target": "588170",
+        "previous": "CASH",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 3.068266938080033,
+        "dev": 2.671409639394584,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 26.363502563300866
       }
     },
     "engine_nav": {
@@ -32694,25 +32754,27 @@
       "2026-12-22": 28.30515308059898,
       "2026-12-23": 27.404193300845165,
       "2026-12-24": 27.66697323660669,
-      "2026-12-25": 27.66697323660669
+      "2026-12-25": 26.353073557799046,
+      "2026-12-28": 26.368776318564578,
+      "2026-12-29": 26.363502563300866
     }
   },
   "a40": {
     "current": {
       "target": "588170",
-      "previous": "588170",
+      "previous": "CASH",
       "state": "ROT",
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
-      "raw_head": "588170",
-      "effective_head": "588170",
-      "lead": 11.0555995251286,
-      "dev": -6.785556187946639,
-      "a40_recent": 0.03173990052562703,
-      "a40_previous": 0.03014921205539432,
+      "raw_head": "513100",
+      "effective_head": "513100",
+      "lead": 3.068266938080033,
+      "dev": 2.671409639394584,
+      "a40_recent": 0.007327091386765704,
+      "a40_previous": 0.0030015823379255808,
       "a40_confirmed": true,
-      "nav_at_close": 48.45948251726355
+      "nav_at_close": 46.176416937062896
     },
     "trades": [
       {
@@ -36466,6 +36528,34 @@
         "m_head": 12.18,
         "dev": 4.82,
         "nav": 52.667633
+      },
+      {
+        "date": "2026-12-25",
+        "frm": "588170",
+        "to": "CASH",
+        "frm_name": "科创半导体ETF华夏",
+        "to_name": "511010 国债(空仓)",
+        "state": "ROT",
+        "reason": "池内头名变更(粘性带外)",
+        "tie": false,
+        "lead": 6.39,
+        "m_head": 6.69,
+        "dev": 4.69,
+        "nav": 46.148919
+      },
+      {
+        "date": "2026-12-28",
+        "frm": "CASH",
+        "to": "588170",
+        "frm_name": "511010 国债(空仓)",
+        "to_name": "科创半导体ETF华夏",
+        "state": "ROT",
+        "reason": "空仓期低吸(roc5 -13.0%)",
+        "tie": false,
+        "lead": 3.07,
+        "m_head": 2.13,
+        "dev": 2.67,
+        "nav": 46.176417
       }
     ],
     "daily": {
@@ -63556,6 +63646,38 @@
         "a40_previous": 0.03014921205539432,
         "a40_confirmed": true,
         "nav_at_close": 48.45948251726355
+      },
+      "2026-12-25": {
+        "target": "CASH",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 6.389179085914898,
+        "dev": 4.689863842662634,
+        "a40_recent": 0.006994746652156121,
+        "a40_previous": 0.0030015823379255808,
+        "a40_confirmed": true,
+        "nav_at_close": 46.14891861027624
+      },
+      "2026-12-28": {
+        "target": "588170",
+        "previous": "CASH",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 3.068266938080033,
+        "dev": 2.671409639394584,
+        "a40_recent": 0.007327091386765704,
+        "a40_previous": 0.0030015823379255808,
+        "a40_confirmed": true,
+        "nav_at_close": 46.176416937062896
       }
     },
     "engine_nav": {
@@ -65252,7 +65374,9 @@
       "2026-12-22": 49.577272480348334,
       "2026-12-23": 47.99921606187571,
       "2026-12-24": 48.45948251726355,
-      "2026-12-25": 48.45948251726355
+      "2026-12-25": 46.158150240324304,
+      "2026-12-28": 46.18565406787647,
+      "2026-12-29": 46.176416937062896
     }
   }
 }
