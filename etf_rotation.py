@@ -3157,6 +3157,65 @@ def build_vol_map(df, codes, n=60):
     return out
 
 
+def _next_position_card(recent, pivot):
+    fallback = ('<section id="next-position"><b>次日持仓预演</b> · 本次数据未通过核验，'
+                '暂停预演。正式信号不受影响。</section>')
+    try:
+        p3 = (recent or {}).get("p3") or {}
+        view = p3.get("next_position") or {}
+        if (not p3.get("ok") or view.get("asof") != str(pivot)
+                or view["today"] != p3["decision"]["target"]):
+            return fallback
+        from etf_backtest_long import NAMES
+
+        def name(code):
+            if code == "CASH":
+                code = view["proxy"]
+                if not code:
+                    return "现金"
+            return html.escape(f"{code} {NAMES.get(code, '')}".strip())
+
+        today, target = view["today"], view["target"]
+        action = "续持" if today == target else "切换至"
+        risk = "按此假设，未出现隔日往返"
+        if view["roundtrip"]:
+            risk = f'<mark>隔日往返风险</mark> 前仓 {name(view["previous"])} → 今日 {name(today)} → 次日回到原仓'
+        elif today != target:
+            risk = "按此假设，次日换仓，无隔日往返"
+        watch = ""
+        if "raw" in view:
+            raw = view["raw"]
+            outcome = "未触及"
+            if view["opened"]:
+                outcome = "触及并新开低吸" if raw == target else f"触及，低吸 B 改选 {name(target)}"
+            elif view["hit"]:
+                outcome = "已触线，低吸仓续持" if view["dip"] else "触及，但策略未新开低吸"
+            delta = 100*(view["line"]/view["price"]-1)
+            watch = (f'<div><b>低吸观察</b>　最弱候选 {name(raw)} · 次日五日涨跌 {view["roc"]:+.2f}%'
+                     f' · {outcome}<br>五日涨跌幅 ≤ {view["threshold"]:g}% · 临界价约 {view["line"]:.4f}'
+                     f'（较今日 {view["price"]:.4f} 变动 {delta:+.2f}%）</div>')
+        if "stop" in view:
+            watch += f'<div>今日低吸仓 {name(today)} · 独立止损线约 {view["stop"]:.4f}</div>'
+        return f"""<section id="next-position" aria-label="次日持仓预演">
+<style>
+#next-position{{margin:18px 0;padding:14px 16px;border:1px solid #879aaa55;border-left:4px solid #318789;border-radius:12px;font-size:13px;line-height:1.75;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}}
+#next-position strong{{font-size:16px}} #next-position mark{{background:#ffebc4;color:#894200;padding:2px 7px;border-radius:6px}}
+#next-position .scenario{{border-top:1px solid #879aaa44;margin-top:8px;padding-top:8px}}
+</style>
+<strong>次日持仓预演 · {html.escape(view["day"])}</strong>　假设全池价格与 {html.escape(view["asof"])} 快照相同
+<div>今日目标 {name(today)} → <strong>{action} {name(target)}</strong></div>
+<div>{html.escape(view["reason"])} · 次日有效头名 {name(view["head"])}</div>
+<div>{risk}</div>
+<div class="scenario">{watch}</div>
+<div>{html.escape(p3.get("next_note", ""))}</div>
+<small>价格按策略复权口径估算。新开低吸须今日目标和次日低吸前的策略目标均为空仓，触线后仍需筛选。仅供观察，以次日正式信号为准。</small>
+</section>"""
+    except Exception as exc:
+        print(f"::warning::次日预演展示暂停: {exc}", file=sys.stderr)
+        return fallback
+
+
+
 def _a40_card(recent, pivot, output, snapshot, error):
     """Embed this run's two decisions. Never fall back to cached latest.json."""
     try:
@@ -5548,6 +5607,8 @@ def render_html(*, pivot, window, sticky, defensive, snap, ranked, cols, steps,
 
 {rr_block}
 
+{_next_position_card(recent, pivot)}
+
 {a40_card}
 
 {_curve_block(recent.get("curve") if recent else "")}
@@ -6393,6 +6454,17 @@ def main():
         info_main.append(f"[波动] 波动率快照计算异常: {type(e).__name__}: {e}")
 
     gen_now = now_cst().strftime("%Y-%m-%d %H:%M")
+    # The forecast ledger must never gate the official report.
+    _next = (recent or {}).get("p3") or {}
+    if a.state_out and _next.get("next_position"):
+        try:
+            from next_hold_log import close_note
+            _next["next_note"] = close_note(
+                Path(a.state_out).parent / "research" / "next_hold",
+                phase, now_cst(), str(pivot), _next)
+        except Exception as exc:
+            _next["next_note"] = "预演记录暂不可用，正式信号不受影响。"
+            print(f"::warning::次日预演记录失败: {exc}", file=sys.stderr)
     html_doc = render_html(
         pivot=pivot, window=W, sticky=a.sticky_lead, defensive=defensive, snap=snap_main,
         ranked=ranked, cols=cols, steps=steps, swap_days=swap_days, tie_days=tie_days,
