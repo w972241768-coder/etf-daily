@@ -1,0 +1,15 @@
+{
+  "asof": "2026-12-29",
+  "day": "2026-12-30",
+  "today": "588170",
+  "target": "588170",
+  "proxy": "511010",
+  "recorded_at": "2026-12-29T15:58:21.282741+08:00",
+  "method": "flat-v1",
+  "comparison": {
+    "asof": "2026-12-28",
+    "expected": "588170",
+    "actual": "588170",
+    "matched": true
+  }
+}
