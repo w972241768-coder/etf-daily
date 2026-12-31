@@ -1,7 +1,7 @@
 {
-  "asof": "2026-12-29",
-  "recorded_at": "2026-12-29T15:58:19.508510+08:00",
-  "source_commit": "4d5c80e38bd433d652c81cd16a80ae516bb6a6f9",
+  "asof": "2026-12-31",
+  "recorded_at": "2026-12-31T17:11:06.992733+08:00",
+  "source_commit": "1f8a267e25fd5e3c66febc7151f34cdaabaf9913",
   "config": {
     "version": "power_ma60_dip_b+a40-v1",
     "cost": 0.0002,
@@ -63,14 +63,14 @@
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
-      "raw_head": "513100",
+      "raw_head": "513660",
       "effective_head": "513100",
-      "lead": 2.589174627144053,
-      "dev": 3.3441709242916895,
+      "lead": 0.6569285421354154,
+      "dev": 1.1806731460648034,
       "a40_recent": null,
       "a40_previous": null,
       "a40_confirmed": null,
-      "nav_at_close": 26.476975314649366
+      "nav_at_close": 26.741745067795854
     },
     "trades": [
       {
@@ -17482,7 +17482,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513100",
+        "raw_head": "513660",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -31074,6 +31074,38 @@
         "a40_previous": null,
         "a40_confirmed": null,
         "nav_at_close": 26.476975314649366
+      },
+      "2026-12-30": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 1.3580284221381689,
+        "dev": 2.4034892353377746,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 26.514799565098862
+      },
+      "2026-12-31": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513660",
+        "effective_head": "513100",
+        "lead": 0.6569285421354154,
+        "dev": 1.1806731460648034,
+        "a40_recent": null,
+        "a40_previous": null,
+        "a40_confirmed": null,
+        "nav_at_close": 26.741745067795854
       }
     },
     "engine_nav": {
@@ -32773,7 +32805,9 @@
       "2026-12-25": 26.353073557799046,
       "2026-12-28": 26.368776318564578,
       "2026-12-29": 26.476975314649366,
-      "2026-12-30": 26.476975314649366
+      "2026-12-30": 26.514799565098862,
+      "2026-12-31": 26.741745067795854,
+      "2027-01-01": 26.741745067795854
     }
   },
   "a40": {
@@ -32784,14 +32818,14 @@
       "heat_trigger": false,
       "defense_since": null,
       "defense_days": 0,
-      "raw_head": "513100",
+      "raw_head": "513660",
       "effective_head": "513100",
-      "lead": 2.589174627144053,
-      "dev": 3.3441709242916895,
-      "a40_recent": 0.006888409188882497,
-      "a40_previous": 0.0034114370055173585,
+      "lead": 0.6569285421354154,
+      "dev": 1.1806731460648034,
+      "a40_recent": 0.007059018934744663,
+      "a40_previous": 0.0031554642568594714,
       "a40_confirmed": true,
-      "nav_at_close": 46.37516765558684
+      "nav_at_close": 46.83891933214271
     },
     "trades": [
       {
@@ -50119,7 +50153,7 @@
         "heat_trigger": false,
         "defense_since": null,
         "defense_days": 0,
-        "raw_head": "513100",
+        "raw_head": "513660",
         "effective_head": "513100",
         "lead": 0.0,
         "dev": 2.482880700610246,
@@ -63711,6 +63745,38 @@
         "a40_previous": 0.0034114370055173585,
         "a40_confirmed": true,
         "nav_at_close": 46.37516765558684
+      },
+      "2026-12-30": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513100",
+        "effective_head": "513100",
+        "lead": 1.3580284221381689,
+        "dev": 2.4034892353377746,
+        "a40_recent": 0.006953855470917597,
+        "a40_previous": 0.0034114370055173585,
+        "a40_confirmed": true,
+        "nav_at_close": 46.44141789509482
+      },
+      "2026-12-31": {
+        "target": "588170",
+        "previous": "588170",
+        "state": "ROT",
+        "heat_trigger": false,
+        "defense_since": null,
+        "defense_days": 0,
+        "raw_head": "513660",
+        "effective_head": "513100",
+        "lead": 0.6569285421354154,
+        "dev": 1.1806731460648034,
+        "a40_recent": 0.007059018934744663,
+        "a40_previous": 0.0031554642568594714,
+        "a40_confirmed": true,
+        "nav_at_close": 46.83891933214271
       }
     },
     "engine_nav": {
@@ -65410,7 +65476,9 @@
       "2026-12-25": 46.158150240324304,
       "2026-12-28": 46.18565406787647,
       "2026-12-29": 46.37516765558684,
-      "2026-12-30": 46.37516765558684
+      "2026-12-30": 46.44141789509482,
+      "2026-12-31": 46.83891933214271,
+      "2027-01-01": 46.83891933214271
     }
   }
 }

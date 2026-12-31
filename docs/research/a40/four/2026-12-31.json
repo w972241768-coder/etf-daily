@@ -1,0 +1,146 @@
+{
+  "asof": "2026-12-31",
+  "config": {
+    "version": 1,
+    "proxy": "511010",
+    "cost": 0.0002,
+    "settings": {
+      "loss_cool": 0.03,
+      "loss_days": 5,
+      "roc_q": 0.95,
+      "roc_days": 20,
+      "roc_n": 60,
+      "roc_min_periods": 250,
+      "weak_mode": "allneg",
+      "weak_rank": 1,
+      "weak_delay": 0,
+      "weak_cd": 0,
+      "weak_min_pool": 5,
+      "weak_exit_ma20": true,
+      "weak_exit_days": 10,
+      "weak_max_vol": 45.0,
+      "weak_vol_mode": "downside",
+      "sticky": 1.0,
+      "enter_dev": 12.0,
+      "enter_lead": 15.0,
+      "exit_dev": 9.0,
+      "exit_lead": 10.0,
+      "min_def_days": 5,
+      "buy": 0.0001,
+      "sell": 0.0001,
+      "W": 20,
+      "MA": 20,
+      "value_engine": true,
+      "cash_proxy": "511010",
+      "power_dip_b": true,
+      "dip5_thr": -6.0,
+      "dip5_hold": 5,
+      "dip5_hard": false,
+      "dip5_stop_pct": 0.03,
+      "dip5_no_new_on_last": true
+    },
+    "pool": [
+      "159967",
+      "510300",
+      "513100",
+      "513660",
+      "516080",
+      "518880",
+      "561700",
+      "563300",
+      "588170"
+    ],
+    "defensive": "512040",
+    "base_date": "2019-12-31"
+  },
+  "targets": {
+    "BASE": "588170",
+    "N1": "588170",
+    "M1": "513100",
+    "A40": "588170"
+  },
+  "previous": "2026-12-29",
+  "start": "2026-12-31",
+  "gap": 1,
+  "stats": {
+    "BASE": {
+      "nav": 1.0,
+      "peak": 1.0,
+      "drawdown": 0.0,
+      "close": 0.707,
+      "switches": 0
+    },
+    "N1": {
+      "nav": 1.0,
+      "peak": 1.0,
+      "drawdown": 0.0,
+      "close": 0.707,
+      "switches": 0
+    },
+    "M1": {
+      "nav": 1.0,
+      "peak": 1.0,
+      "drawdown": 0.0,
+      "close": 2.181,
+      "switches": 0
+    },
+    "A40": {
+      "nav": 1.0,
+      "peak": 1.0,
+      "drawdown": 0.0,
+      "close": 0.707,
+      "switches": 0
+    }
+  },
+  "pairs": {
+    "BASE-N1": {
+      "status": "same",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    },
+    "BASE-M1": {
+      "status": "inherited",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    },
+    "BASE-A40": {
+      "status": "same",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    },
+    "N1-M1": {
+      "status": "inherited",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    },
+    "N1-A40": {
+      "status": "same",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    },
+    "M1-A40": {
+      "status": "inherited",
+      "closed": 0,
+      "wins": 0,
+      "ties": 0
+    }
+  },
+  "sessions": 1,
+  "coverage": {
+    "expected": 4,
+    "actual": 3,
+    "missing": [
+      "2026-12-30"
+    ],
+    "reason": "无核验收盘记录，原因未确认",
+    "kind": "verified_close",
+    "backfilled": false
+  },
+  "recorded_at": "2026-12-31T17:11:07.999319+08:00",
+  "source_commit": "1f8a267e25fd5e3c66febc7151f34cdaabaf9913"
+}
